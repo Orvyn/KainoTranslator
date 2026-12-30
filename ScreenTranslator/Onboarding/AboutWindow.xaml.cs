@@ -9,6 +9,7 @@ public partial class AboutWindow : Window
     public AboutWindow()
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => Themes.ThemeManager.ApplyWindowTitleBar(this);
         VersionText.Text = $"v{App.AppVersion}";
         SubtitleText.Text = Loc.S("Welcome.Subtitle");
         OcrLabelRun.Text = Loc.S("About.Ocr");

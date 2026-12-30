@@ -40,18 +40,12 @@ public sealed class GoogleTranslator : ITranslator
             ?? throw new NotSupportedException($"Google doesn't support '{targetLanguageKey}' as a target language.");
         var source = sourceLanguageKey != null ? LanguageCatalog.TryByKey(sourceLanguageKey)?.GoogleCode : null;
 
-        var url = "https://translation.googleapis.com/language/translate/v2" +
-                  $"?key={Uri.EscapeDataString(_apiKey)}" +
-                  $"&q={Uri.EscapeDataString(text)}" +
-                  $"&target={target}" +
-                  (source != null ? $"&source={source}" : "") +
-                  "&format=text";
-
-        var client = _proxies.GetClient();
-        using var response = await client.PostAsync(url, null, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://translation.googleapis.com/language/translate/v2");
+        request.Headers.Add("x-goog-api-key", _apiKey);
+        request.Content = System.Net.Http.Json.JsonContent.Create(new { q = text, target, source, format = "text" });
+        using var response = await _proxies.GetClient().SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Google Translate API error {(int)response.StatusCode}: {body}");
+        if (!response.IsSuccessStatusCode) throw Policy.Error(Name, response);
 
         using var doc = JsonDocument.Parse(body);
         var translations = doc.RootElement.GetProperty("data").GetProperty("translations");
@@ -73,11 +67,7 @@ public sealed class GoogleTranslator : ITranslator
         var client = _proxies.GetClient();
         using var response = await client.GetAsync(url, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(
-                $"Google Translate (free endpoint) error {(int)response.StatusCode}. " +
-                "This free endpoint gets rate-limited under heavy use - add proxies in Settings > Proxies, " +
-                "slow down the polling interval, or switch to an API key/another translator.");
+        if (!response.IsSuccessStatusCode) throw Policy.Error(Name, response);
 
         // Response looks like: [[["translated","original",null,null,...], ...], ...]
         using var doc = JsonDocument.Parse(body);

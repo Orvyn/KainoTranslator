@@ -50,6 +50,7 @@ public partial class ClickPointSelectorWindow : Window
             {
                 ClipCursor(IntPtr.Zero);
                 ShowCursor(true);
+                Closed += (_, _) => ShowCursor(false);
             }
             catch { /* best effort */ }
         };

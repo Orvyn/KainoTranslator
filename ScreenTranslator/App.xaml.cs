@@ -1,4 +1,6 @@
 using System;
+using System.Collections.ObjectModel;
+using System.Linq;
 using System.Drawing;
 using System.Threading;
 using System.Windows;
@@ -21,7 +23,7 @@ public partial class App : Application
     private static extern bool GetCursorPos(out System.Drawing.Point lpPoint);
 
     private const string AppDisplayName = "KainoTranslator";
-    public const string AppVersion = "2.0";
+    public const string AppVersion = "3.0";
 
     private AppSettings _settings = null!;
     private TranslationEngine _engine = null!;
@@ -41,20 +43,40 @@ public partial class App : Application
     private ReplaceOverlayWindow _replaceOverlay = null!; // the "replace text" display mode - see Overlay/ReplaceOverlayWindow
     private System.Windows.Forms.NotifyIcon _trayIcon = null!;
     private SettingsWindow? _settingsWindow;
+    private HistoryWindow? _historyWindow;
+    private readonly ObservableCollection<TranslationHistoryItem> _history = new();
+    private const int MaxHistoryItems = 50;
+    private bool _shownStillRunningBalloon;
     private DispatcherTimer? _autoHideTimer;
     private CancellationTokenSource? _oneTimeCts;
+
+    private CancellationToken ResetOneTimeCts()
+    {
+        var previous = _oneTimeCts;
+        _oneTimeCts = new CancellationTokenSource();
+        if (previous != null)
+        {
+            previous.Cancel();
+            previous.Dispose();
+        }
+        return _oneTimeCts.Token;
+    }
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        _settings = AppSettings.Load();
-        Loc.Current = _settings.UiLanguage == "en" ? AppLanguage.English : AppLanguage.Russian;
+
 
         // Two copies at once (say, the new build started while the old one still sits in the tray)
         // would both read the screen, both translate it and both draw an overlay over the other's -
         // which looks like flicker and doubles the requests to the translator.
         s_singleInstance = new Mutex(true, @"Local\KainoTranslator.SingleInstance", out var firstInstance);
+        if (firstInstance)
+        {
+            _settings = AppSettings.Load();
+            Loc.Current = _settings.UiLanguage == "en" ? AppLanguage.English : AppLanguage.Russian;
+        }
         if (!firstInstance)
         {
             System.Windows.MessageBox.Show(Loc.S("App.AlreadyRunning"), AppDisplayName);
@@ -64,6 +86,7 @@ public partial class App : Application
 
         ThemeManager.Apply(ParseThemeMode(_settings.UiTheme));
 
+        _quick = new(); _quickReplace = new();
         _overlay = new OverlayWindow();
         _overlay.ApplyStyle(_settings.Overlay);
         _overlay.Hide();
@@ -71,16 +94,30 @@ public partial class App : Application
 
         _engine = new TranslationEngine(_settings);
         _engine.TextUpdated += OnTextUpdated;
+        _engine.Archived += (order, original, value) => RecordHistory(value, original, order);
         _engine.ReplacementUpdated += OnReplacementUpdated;
         _engine.ErrorOccurred += OnEngineError;
-        _engine.RunningStateChanged += isRunning => Dispatcher.Invoke(() => _settingsWindow?.SetRunningState(isRunning));
+        _engine.RunningStateChanged += isRunning => Dispatcher.Invoke(() =>
+        {
+            _settingsWindow?.SetRunningState(isRunning);
+            UpdateTrayRunningState();
+        });
 
         _hotkeys = new HotkeyManager();
+        SetupTrayIcon();
+        ShowBalloon(AppDisplayName, Loc.S("Balloon.Started"));
+        new System.Windows.Interop.WindowInteropHelper(_replaceOverlay).EnsureHandle();
+        new System.Windows.Interop.WindowInteropHelper(_overlay).EnsureHandle();
+        _engine.AllowReplacement = _replaceOverlay.CaptureExcluded;
+        if (_settings.Overlay.DisplayMode == OverlayDisplayMode.ReplaceText && !_engine.ReplaceModeActive)
+            ShowBalloon(AppDisplayName, Loc.S("Balloon.ReplaceUnavailable"));
         RegisterHotkeys();
         ApplyHoverTranslateSetting();
 
-        SetupTrayIcon();
-        ShowBalloon(AppDisplayName, Loc.S("Balloon.Started"));
+        AppSettings.WriteFailed += message => System.Windows.MessageBox.Show(message, AppDisplayName);
+        if (AppSettings.Warning != null) System.Windows.MessageBox.Show(AppSettings.Warning, AppDisplayName);
+        if (AppSettings.MigrationPending) _settings.Save();
+        _monitor.Tick += MonitorTick; _monitor.Start();
 
         if (_settings.ShowWelcomeOnStartup)
             ShowWelcomeWindow();
@@ -95,17 +132,25 @@ public partial class App : Application
             if (welcome.DontShowAgain)
             {
                 _settings.ShowWelcomeOnStartup = false;
+                _settingsWindow?.SyncWelcome();
                 _settings.Save();
             }
         };
         welcome.Show();
     }
 
+    bool _bindingFocus;
+    bool AllowAction() => !_selecting && !_switching && !_bindingFocus && (_settingsWindow?.CanUseSavedRoute() ?? true);
     private void RegisterHotkeys()
     {
         _hotkeys.UnregisterAll();
+        if (_bindingFocus) return;
         TryRegisterHotkey(_settings.Hotkeys.SelectRegion.Combo, OnSelectRegionHotkey, "Balloon.HotkeyConflict.SelectRegion");
         TryRegisterHotkey(_settings.Hotkeys.ToggleTranslation.Combo, OnToggleHotkey, "Balloon.HotkeyConflict.Toggle");
+        TryRegisterHotkey(_settings.Hotkeys.History.Combo, () => Dispatcher.Invoke(() =>
+        {
+            if (!_selecting && !_switching && !_bindingFocus) OpenHistory();
+        }), "Balloon.HotkeyConflict.History");
         TryRegisterHotkey(_settings.Hotkeys.OpenSettings.Combo, OnOpenSettingsHotkey, "Balloon.HotkeyConflict.Settings");
         TryRegisterHotkey(_settings.Hotkeys.OneTimeTranslate.Combo, OnOneTimeTranslateHotkey, "Balloon.HotkeyConflict.OneTime");
         TryRegisterHotkey(_settings.Hotkeys.Retranslate.Combo, OnRetranslateHotkey, "Balloon.HotkeyConflict.Retranslate");
@@ -126,21 +171,45 @@ public partial class App : Application
 
     private void SelectRegion()
     {
+        if (!AllowAction()) return;
+        _settingsWindow?.EndPreview();
+        if (_settingsWindow != null && _settingsWindow.DraftProfile != _settings.ActiveGlossaryProfileId)
+        { ShowBalloon(AppDisplayName, "Сохраните профиль / Save profile first"); return; }
         var wasRunning = _engine.IsRunning;
-        _engine.Stop();
+        _engine.Stop(); _oneTimeCts?.Cancel(); DismissOneTimeOverlay();
+        var active = GameWindow.Active();
+        var client = GameWindow.Match(_settings.Profile.Game.ProcessName, active.Name) ? active.Bounds : Rectangle.Empty;
+        if (!string.IsNullOrWhiteSpace(_settings.Profile.Game.ProcessName) && client.IsEmpty)
+        {
+            if (_settingsWindow != null)
+            {
+                if (wasRunning) _engine.Start();
+                _settingsWindow.PickBoundArea();
+            }
+            else
+            {
+                ShowBalloon(AppDisplayName, "Перейдите в игру перед выделением / Focus the game before selecting");
+                if (wasRunning) _engine.Start();
+            }
+            return;
+        }
 
-        var selector = new RegionSelectorWindow();
-        selector.ShowDialog();
+        Rectangle? prevRegion = _settings.Region.HasRegion
+            ? GameWindow.Resolve(_settings.Region, client)
+            : null;
+        var selector = new RegionSelectorWindow(prevRegion);
+        if (_selecting) return; _selecting = true; try { selector.ShowDialog(); } finally { _selecting = false; }
 
         if (selector.SelectedRegion is { } region)
         {
-            _settings.Region.X = region.X;
-            _settings.Region.Y = region.Y;
-            _settings.Region.Width = region.Width;
-            _settings.Region.Height = region.Height;
-            _settings.Region.HasRegion = true;
-            _settings.Save();
-            ShowBalloon(Loc.S("Balloon.RegionSetTitle"), string.Format(Loc.S("Balloon.RegionSetText"), region.Width, region.Height, region.X, region.Y));
+            var zone = GameWindow.Store(region, client);
+            if (!zone.HasRegion) { if (wasRunning) _engine.Start(); return; }
+            _settings.Region = zone;
+            _settings.Profile.Game.Main = zone;
+            _settingsWindow?.SyncSavedRegion(zone);
+            _engine.ClearContext();
+            if (_settings.Save())
+                ShowBalloon(Loc.S("Balloon.RegionSetTitle"), string.Format(Loc.S("Balloon.RegionSetText"), region.Width, region.Height, region.X, region.Y));
 
             if (_settings.AutoStartTranslationAfterRegionSelect) wasRunning = true;
         }
@@ -153,6 +222,11 @@ public partial class App : Application
     /// <summary>Shared by the hotkey, the tray menu, and the header button - warns instead of silently failing if no area is selected yet.</summary>
     private void ToggleTranslation()
     {
+        if (_selecting || _bindingFocus || _switching) return;
+        if (!_engine.IsRunning && !AllowAction()) return;
+        var leavingPreview = _previewActive;
+        _settingsWindow?.EndPreview(); _oneTimeCts?.Cancel(); DismissOneTimeOverlay();
+        if (leavingPreview && _engine.IsRunning) return;
         if (!_engine.IsRunning && !_settings.Region.HasRegion)
         {
             System.Windows.MessageBox.Show(
@@ -174,13 +248,14 @@ public partial class App : Application
     /// </summary>
     private async void OneTimeTranslate()
     {
+        if (!AllowAction()) return;
+        _settingsWindow?.EndPreview();
+        _oneTimeCts?.Cancel(); DismissOneTimeOverlay();
         var selector = new RegionSelectorWindow();
-        selector.ShowDialog();
+        if (_selecting) return; _selecting = true; try { selector.ShowDialog(); } finally { _selecting = false; }
         if (selector.SelectedRegion is not { } region) return;
 
-        _oneTimeCts?.Cancel();
-        _oneTimeCts = new CancellationTokenSource();
-        var ct = _oneTimeCts.Token;
+        var ct = ResetOneTimeCts();
 
         try
         {
@@ -212,12 +287,12 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            ShowBalloon(AppDisplayName, string.Format(Loc.S("Balloon.OneTimeError"), ex.Message));
+            if (!ct.IsCancellationRequested) ShowBalloon(AppDisplayName, string.Format(Loc.S("Balloon.OneTimeError"), ex.Message));
         }
     }
 
     private void OnRetranslateHotkey() => Dispatcher.Invoke(RetranslateCurrent);
-    private void OnHoverTriggerComboHotkey() => Dispatcher.Invoke(TriggerInstantTranslate);
+    private void OnHoverTriggerComboHotkey() => Dispatcher.BeginInvoke(new Action(TriggerInstantTranslate));
 
     /// <summary>
     /// Forces a fresh OCR+translate of the main capture area, ignoring the "already showing this
@@ -227,15 +302,15 @@ public partial class App : Application
     /// </summary>
     private async void RetranslateCurrent()
     {
+        if (!AllowAction()) return;
+        _settingsWindow?.EndPreview(); DismissOneTimeOverlay();
         if (!_settings.Region.HasRegion)
         {
             ShowBalloon(AppDisplayName, Loc.S("Warning.NoRegionText"));
             return;
         }
 
-        _oneTimeCts?.Cancel();
-        _oneTimeCts = new CancellationTokenSource();
-        var ct = _oneTimeCts.Token;
+        var ct = ResetOneTimeCts();
 
         try
         {
@@ -243,7 +318,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            ShowBalloon(AppDisplayName, string.Format(Loc.S("Balloon.RetranslateError"), ex.Message));
+            if (!ct.IsCancellationRequested) ShowBalloon(AppDisplayName, string.Format(Loc.S("Balloon.RetranslateError"), ex.Message));
         }
     }
 
@@ -256,6 +331,7 @@ public partial class App : Application
     {
         _hoverTriggerHook?.Dispose();
         _hoverTriggerHook = null;
+        if (_bindingFocus) return;
 
         var trigger = _settings.HoverTranslate.TriggerKey;
         if (string.IsNullOrWhiteSpace(trigger)) return;
@@ -264,20 +340,20 @@ public partial class App : Application
         if (TryParseHoverMouseButton(trigger, out var button))
         {
             var mouseHook = new BareMouseButtonHook(button);
-            mouseHook.Tapped += () => Dispatcher.Invoke(TriggerInstantTranslate);
+            mouseHook.Tapped += () => Dispatcher.BeginInvoke(new Action(TriggerInstantTranslate));
             mouseHook.Start();
             _hoverTriggerHook = mouseHook;
             return;
         }
 
-        if (!Enum.TryParse<System.Windows.Input.Key>(trigger, out var key))
+        if (!Enum.TryParse<System.Windows.Input.Key>(trigger, true, out var key) || !Enum.IsDefined(key) || key == System.Windows.Input.Key.None)
         {
             ShowBalloon(AppDisplayName, Loc.S("Balloon.HoverKeyInvalid"));
             return;
         }
 
         var keyHook = new BareKeyHook(key);
-        keyHook.Tapped += () => Dispatcher.Invoke(TriggerInstantTranslate);
+        keyHook.Tapped += () => Dispatcher.BeginInvoke(new Action(TriggerInstantTranslate));
         keyHook.Start();
         _hoverTriggerHook = keyHook;
     }
@@ -294,8 +370,8 @@ public partial class App : Application
     private static bool TryParseHoverMouseButton(string trigger, out HoverMouseButton button)
     {
         button = default;
-        if (!trigger.StartsWith("Mouse:", StringComparison.Ordinal)) return false;
-        return Enum.TryParse(trigger["Mouse:".Length..], out button);
+        if (!trigger.StartsWith("Mouse:", StringComparison.OrdinalIgnoreCase)) return false;
+        return Enum.TryParse(trigger["Mouse:".Length..], true, out button) && Enum.IsDefined(button);
     }
 
     /// <summary>
@@ -305,10 +381,14 @@ public partial class App : Application
     /// </summary>
     private void TriggerInstantTranslate()
     {
+        if (!AllowAction()) return;
+        _settingsWindow?.EndPreview();
+        _oneTimeCts?.Cancel();
+        DismissOneTimeOverlay();
         if (_settings.HoverTranslate.Mode == HoverTranslateMode.ConfirmClick)
         {
             var picker = new ClickPointSelectorWindow();
-            picker.ShowDialog();
+            _selecting = true; try { picker.ShowDialog(); } finally { _selecting = false; }
             if (picker.SelectedPoint is not { } dip) return;
 
             // The picker already converted to physical pixels for us (same convention as
@@ -323,9 +403,8 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// Gaminik-style one-shot translate: captures a fixed-size box centered on the given point (or
-    /// the current mouse position, if none was given) and translates it, same as
-    /// OneTimeTranslate() otherwise - doesn't touch the main capture area or the continuous loop.
+    /// Locate the hovered block in a monitor-wide strip, or confirm a manual rectangle
+    /// when the selected engine cannot report text positions.
     /// </summary>
     private async void HoverTranslate(System.Drawing.Point? at)
     {
@@ -335,32 +414,26 @@ public partial class App : Application
 
         var screenBounds = System.Windows.Forms.Screen.FromPoint(cursor).Bounds;
 
-        // Capture a band across the whole width of the monitor, centered vertically on the
-        // cursor, and let the engine pick out the block of text under the cursor (see
-        // TranslateBlockAtAsync) - so neither the width nor the height of the dialogue matters.
-        // The band is generous (a third of the monitor height) when the OCR engine can locate
-        // lines itself; engines that can't just get the whole band as text, so for those it's
-        // kept tighter (a fifth) to limit stray text. BoxHeight is only the minimum.
-        var divisor = _engine.SupportsBlockDetection ? 3 : 5;
-        var h = Math.Min(screenBounds.Height, Math.Max(_settings.HoverTranslate.BoxHeight, screenBounds.Height / divisor));
-        var region = new Rectangle(screenBounds.Left, cursor.Y - h / 2, screenBounds.Width, h);
-        // Clamped inside the monitor so a cursor near the top/bottom edge doesn't capture
-        // off-screen coordinates.
-        region.Y = Math.Max(screenBounds.Top, Math.Min(region.Y, screenBounds.Bottom - h));
-
-        // Fallback overlay anchor for when the text block's own position isn't known: a compact
-        // box around the cursor rather than the full-width band, so the overlay shows up next to
-        // the text instead of always at screen center.
-        const int overlayAnchorWidth = 500;
-        var anchorX = Math.Max(screenBounds.Left, Math.Min(cursor.X - overlayAnchorWidth / 2, screenBounds.Right - overlayAnchorWidth));
-        var overlayAnchor = new Rectangle(anchorX, region.Y, overlayAnchorWidth, h);
-
-        _oneTimeCts?.Cancel();
-        _oneTimeCts = new CancellationTokenSource();
-        var ct = _oneTimeCts.Token;
+        var automatic = _engine.SupportsBlockDetection;
+        var region = _settings.HoverTranslate.CaptureArea(screenBounds, cursor, automatic);
+        if (region.IsEmpty) return;
+        var ct = ResetOneTimeCts();
 
         try
         {
+            if (!automatic)
+            {
+                var service = _settings.Translator == Translation.TranslatorKind.OpenAiCompatible
+                    ? _settings.ApiKeys.OpenAiCompatibleProvider : _settings.Translator.ToString();
+                var picker = new RegionSelectorWindow(region, service);
+                _selecting = true;
+                try { picker.ShowDialog(); } finally { _selecting = false; }
+                if (ct.IsCancellationRequested || picker.SelectedRegion is not { } chosen) return;
+                await Task.Delay(100, ct);
+                var value = await _engine.TranslateOnceAsync(chosen, ct);
+                if (!ct.IsCancellationRequested && !string.IsNullOrWhiteSpace(value)) ShowOneTimeOverlay(chosen, value);
+                return;
+            }
             if (_engine.ReplaceModeActive)
             {
                 var replacement = await _engine.TranslateBlockAtReplaceAsync(region, cursor, ct);
@@ -375,11 +448,11 @@ public partial class App : Application
             if (ct.IsCancellationRequested) return;
             if (string.IsNullOrWhiteSpace(translated)) return; // stay silent on hover misses - a balloon for every empty hover would be noisy
 
-            ShowOneTimeOverlay(sourceBounds ?? overlayAnchor, translated);
+            ShowOneTimeOverlay(sourceBounds ?? new Rectangle(cursor, new System.Drawing.Size(1, 1)), translated);
         }
         catch (Exception ex)
         {
-            ShowBalloon(AppDisplayName, string.Format(Loc.S("Balloon.OneTimeError"), ex.Message));
+            if (!ct.IsCancellationRequested) ShowBalloon(AppDisplayName, string.Format(Loc.S("Balloon.OneTimeError"), ex.Message));
         }
     }
 
@@ -400,17 +473,21 @@ public partial class App : Application
     /// </summary>
     private void ShowOneTimeOverlay(Rectangle region, string translated)
     {
-        _replaceOverlay.Hide();
-        _overlay.SetText(translated);
-        _overlay.Show();
+        _quickReplace.Hide();
+        BeginQuick();
+        RecordHistory(translated, _engine.ManualOriginal);
+        _quick.ApplyStyle(_settings.Overlay);
+        _quick.FormatSpeaker = _engine.ManualSpeaker;
+        _quick.SetText(translated); if (_originalHeld) SyncOpacity();
+        _quick.Show();
 
         var screenBounds = System.Windows.Forms.Screen.FromRectangle(region).Bounds;
         var regionCenterY = region.Top + region.Height / 2;
         var screenCenterY = screenBounds.Top + screenBounds.Height / 2;
         var position = regionCenterY > screenCenterY ? OverlayPosition.AboveCaptureArea : OverlayPosition.BelowCaptureArea;
-        _overlay.PositionRelativeTo(region, position);
+        _quick.PositionRelativeTo(region, position);
 
-        RestartAutoHideTimer();
+        RestartQuickTimer();
         StartDismissWatchers();
     }
 
@@ -419,11 +496,18 @@ public partial class App : Application
     /// (auto-hide, left click, Space).</summary>
     private void ShowOneTimeReplacement(ReplacementFrame frame)
     {
-        _overlay.Hide();
-        try { _replaceOverlay.Present(frame, _settings.Overlay); }
+        _quick.Hide(); BeginQuick();
+        var text = string.Join("\n", frame.Blocks.Select(b => SubtitleTextProcessor.Combine(b.Speaker, b.Text)));
+        RecordHistory(text, _engine.ManualOriginal);
+        try
+        {
+            new System.Windows.Interop.WindowInteropHelper(_quickReplace).EnsureHandle();
+            if (!_quickReplace.CaptureExcluded || !_quickReplace.Present(frame, _settings.Overlay))
+            { ShowOneTimeOverlay(new Rectangle(frame.Origin, frame.Image.Size), text); return; }
+        }
         finally { frame.Dispose(); }
 
-        RestartAutoHideTimer();
+        RestartQuickTimer();
         StartDismissWatchers();
     }
 
@@ -433,34 +517,170 @@ public partial class App : Application
         _leftClickWatcher ??= CreateLeftClickWatcher();
         _leftClickWatcher.Start();
         _dismissKeyWatcher ??= CreateDismissKeyWatcher();
-        _dismissKeyWatcher.Start();
+        if (Enum.TryParse<System.Windows.Input.Key>(_settings.DismissKey, true, out var key) && Enum.IsDefined(key))
+            _dismissKeyWatcher.Start(key);
     }
 
     private LeftClickWatcher CreateLeftClickWatcher()
     {
         var watcher = new LeftClickWatcher();
-        watcher.Clicked += () => Dispatcher.Invoke(DismissOneTimeOverlay);
+        watcher.Clicked += () => Dispatcher.BeginInvoke(new Action(DismissOneTimeOverlay));
         return watcher;
     }
 
     private DismissKeyWatcher CreateDismissKeyWatcher()
     {
         var watcher = new DismissKeyWatcher();
-        watcher.Pressed += () => Dispatcher.Invoke(DismissOneTimeOverlay);
+        watcher.Pressed += () => { if (!_bindingFocus) Dispatcher.BeginInvoke(new Action(DismissOneTimeOverlay)); };
         return watcher;
     }
 
+    private OverlayWindow _quick = null!;
+    private ReplaceOverlayWindow _quickReplace = null!;
+    private readonly DispatcherTimer _quickTimer = new();
+    private bool _quickVisible, _originalHeld, _selecting, _switching;
+    private void BeginQuick() { _quickVisible = true; SyncOpacity(); }
+    private void SyncOpacity()
+    {
+        foreach (Window w in new Window[] { _overlay, _replaceOverlay, _quick, _quickReplace })
+        {
+            w.BeginAnimation(OpacityPropertyForWindow, null);
+            w.Opacity = _originalHeld || (_quickVisible && (w == _overlay || w == _replaceOverlay)) ? 0 : 1;
+        }
+    }
+    private static readonly DependencyProperty OpacityPropertyForWindow = Window.OpacityProperty;
+    private void RestartQuickTimer()
+    {
+        _quickTimer.Stop(); _quickTimer.Tick -= QuickTick; _quickTimer.Tick += QuickTick;
+        if (_settings.Overlay.AutoHideEnabled)
+        {
+            _quickTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(_settings.Overlay.AutoHideSeconds, 1, 120)); _quickTimer.Start();
+        }
+    }
+    private void QuickTick(object? sender, EventArgs e) => DismissOneTimeOverlay();
     private void DismissOneTimeOverlay()
     {
-        _autoHideTimer?.Stop();
-        _overlay.Hide();
-        _replaceOverlay.Hide();
-        _leftClickWatcher?.Stop();
-        _dismissKeyWatcher?.Stop();
+        _quickTimer.Stop(); _quick.Hide(); _quickReplace.Hide(); _quickVisible = false; SyncOpacity();
+        _leftClickWatcher?.Stop(); _dismissKeyWatcher?.Stop();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    readonly DispatcherTimer _monitor = new() { Interval = TimeSpan.FromMilliseconds(65) };
+    long _checkGame;
+    async void MonitorTick(object? sender, EventArgs e)
+    {
+        bool held = !_bindingFocus && Enum.TryParse<System.Windows.Input.Key>(_settings.OriginalKey, true, out var key) && Enum.IsDefined(key) &&
+            (GetAsyncKeyState(System.Windows.Input.KeyInterop.VirtualKeyFromKey(key)) & 0x8000) != 0;
+        if (held != _originalHeld) { _originalHeld = held; SyncOpacity(); }
+        if (Environment.TickCount64 < _checkGame || _switching || _selecting || _previewActive || _settingsWindow != null) return;
+        _checkGame = Environment.TickCount64 + 500;
+        if (!_settings.GlossaryProfiles.Any(p => p.Game.AutoDetect)) return;
+        var active = GameWindow.Active();
+        var profile = _settings.GlossaryProfiles.FirstOrDefault(p => p.Game.AutoDetect && GameWindow.Match(p.Game.ProcessName, active.Name));
+        if (profile != null && profile.Id != _settings.ActiveGlossaryProfileId) await SwitchProfile(profile.Id);
+    }
+    async Task SwitchProfile(string id)
+    {
+        if (_switching || _selecting || _settingsWindow != null) { ShowBalloon(AppDisplayName, "Сначала закройте настройки / Close settings first"); return; }
+        _switching = true;
+        try
+        {
+            var next = _settings.Clone();
+            next.Profile.Game.Store(next);
+            next.ActiveGlossaryProfileId = id;
+            next.Profile.Game.Activate(next);
+            if (!next.Save()) return;
+            _oneTimeCts?.Cancel(); DismissOneTimeOverlay(); _history.Clear();
+            _settings = next; _overlay.ApplyStyle(next.Overlay);
+            await _engine.ApplySettingsAsync(next); RebuildTrayMenu();
+        }
+        finally { _switching = false; }
+    }
+
+    private bool _previewActive;
+    private bool _resumeAfterPreview;
+    private OverlayWindow? _previewPanel;
+    private ReplaceOverlayWindow? _previewReplacement;
+
+    private void ShowPreview(OverlaySettings? style)
+    {
+        if (style is null)
+        {
+            if (!_previewActive) return;
+            _previewActive = false;
+            _previewPanel?.Close();
+            _previewReplacement?.Close();
+            _previewPanel = null;
+            _previewReplacement = null;
+            var resume = _resumeAfterPreview;
+            _resumeAfterPreview = false;
+            if (resume && !Dispatcher.HasShutdownStarted) _engine.Start();
+            return;
+        }
+
+        if (!_previewActive)
+        {
+            _resumeAfterPreview = _engine.IsRunning;
+            _oneTimeCts?.Cancel();
+            _engine.Stop();
+            _previewActive = true;
+            _autoHideTimer?.Stop();
+            _overlay.Hide();
+            _replaceOverlay.Hide();
+            DismissOneTimeOverlay();
+        }
+
+        var speaker = Loc.S("Settings.OverlayPreviewSpeaker");
+        var text = Loc.S("Settings.OverlayPreviewSample");
+        var r = _settings.Region;
+        var area = _settingsWindow?.PreviewArea() ?? new Rectangle(r.X, r.Y, r.Width, r.Height);
+        var screen = area.Width > 0 && area.Height > 0 && System.Windows.Forms.Screen.AllScreens.Any(m => m.Bounds.IntersectsWith(area))
+            ? System.Windows.Forms.Screen.FromRectangle(area)
+            : null;
+        var bounds = (screen ?? System.Windows.Forms.Screen.FromHandle(
+            new System.Windows.Interop.WindowInteropHelper(_settingsWindow!).Handle)).WorkingArea;
+        if (screen is null)
+            area = new Rectangle(bounds.Left + bounds.Width / 4, bounds.Top + bounds.Height / 5,
+                                 bounds.Width / 2, bounds.Height / 8);
+
+        if (style.DisplayMode == OverlayDisplayMode.Panel)
+        {
+            _previewReplacement?.Hide();
+            _previewPanel ??= new OverlayWindow();
+            _previewPanel.ApplyStyle(style);
+            _previewPanel.SetText(SubtitleTextProcessor.Combine(speaker, text));
+            _previewPanel.Show();
+            _previewPanel.PositionRelativeTo(area, style.Position);
+            return;
+        }
+
+        _previewPanel?.Hide();
+        _previewReplacement ??= new ReplaceOverlayWindow();
+        // Exercise the real replacement layout without capturing or sending any pixels.
+        var scale = System.Windows.Media.VisualTreeHelper.GetDpi(_settingsWindow!).DpiScaleX;
+        int w = Math.Max(100, Math.Min((int)(650 * scale), bounds.Width - 24));
+        int h = Math.Max(80, Math.Min((int)(124 * scale), bounds.Height - 24));
+        var origin = new System.Drawing.Point(
+            Math.Clamp(area.Left + (area.Width - w) / 2, bounds.Left, Math.Max(bounds.Left, bounds.Right - w)),
+            Math.Clamp(area.Top + (area.Height - h) / 2, bounds.Top, Math.Max(bounds.Top, bounds.Bottom - h)));
+        var block = new ReplacementBlock(new Rectangle(16, 16, w - 32, h - 32),
+            speaker, text, 31 * scale, 2, BlockAlignment.Center);
+        using var sample = new ReplacementFrame(new Bitmap(w, h), origin, new[] { block });
+        using (var graphics = Graphics.FromImage(sample.Image))
+            graphics.Clear(Color.FromArgb(22, 36, 57));
+        if (!_previewReplacement.Present(sample, style))
+        {
+            _previewPanel ??= new OverlayWindow();
+            _previewPanel.ApplyStyle(style);
+            _previewPanel.SetText(SubtitleTextProcessor.Combine(speaker, text));
+            _previewPanel.Show(); _previewPanel.PositionRelativeTo(area, style.Position);
+        }
     }
 
     private void OpenSettings()
     {
+        if (_selecting || _switching) return;
+        if (_settingsWindow != null && !_settingsWindow.IsVisible) return;
         if (_settingsWindow is { IsVisible: true })
         {
             _settingsWindow.Activate();
@@ -468,10 +688,30 @@ public partial class App : Application
         }
 
         _settingsWindow = new SettingsWindow(_settings, _engine.IsRunning);
-        _settingsWindow.RequestSelectRegion += () => Dispatcher.Invoke(SelectRegion);
-        _settingsWindow.RequestToggleTranslation += () => Dispatcher.Invoke(ToggleTranslation);
-        _settingsWindow.SettingsSaved += async updated =>
+        _settingsWindow.CurrentStats = () => _engine.Metrics;
+        _settingsWindow.EditingShortcut += active =>
         {
+            if (_bindingFocus == active || Dispatcher.HasShutdownStarted) return;
+            _bindingFocus = active;
+            RegisterHotkeys();
+            ApplyHoverTranslateSetting();
+        };
+        _settingsWindow.CapturePause += PauseForSelection;
+        _settingsWindow.PreviewChanged += ShowPreview;
+        _settingsWindow.RequestSelectRegion += () =>
+        {
+            if (_settingsWindow != null && _settingsWindow.DraftProfile != _settings.ActiveGlossaryProfileId)
+            { ShowBalloon(AppDisplayName, "Сохраните профиль / Save profile first"); return; }
+            SelectRegion();
+        };
+        _settingsWindow.RequestToggleTranslation += () => Dispatcher.Invoke(ToggleTranslation);
+        _settingsWindow.SettingsSaved += async (updated, autoStart) =>
+        {
+            var restartAfterSave = _previewActive && _resumeAfterPreview;
+            _resumeAfterPreview = false;
+            _settingsWindow?.EndPreview();
+            _oneTimeCts?.Cancel(); DismissOneTimeOverlay();
+            if (_settings.ActiveGlossaryProfileId != updated.ActiveGlossaryProfileId) _history.Clear();
             _settings = updated;
             Loc.Current = _settings.UiLanguage == "en" ? AppLanguage.English : AppLanguage.Russian;
             ThemeManager.Apply(ParseThemeMode(_settings.UiTheme));
@@ -494,23 +734,36 @@ public partial class App : Application
                 _suppressHoverTrayToggle = false;
             }
             await _engine.ApplySettingsAsync(_settings);
+            if (restartAfterSave || autoStart)
+            {
+                if (_previewActive) _resumeAfterPreview = true;
+                else if (!Dispatcher.HasShutdownStarted) _engine.Start();
+            }
+            RebuildTrayMenu();
 
             if (_settings.Overlay.DisplayMode == OverlayDisplayMode.ReplaceText && !_engine.ReplaceModeActive)
                 ShowBalloon(AppDisplayName, Loc.S("Balloon.ReplaceUnavailable"));
             else if (_settings.Overlay.DisplayMode == OverlayDisplayMode.Panel)
                 _replaceOverlay.Hide();
         };
-        _settingsWindow.Closed += (_, _) => ShowBalloon(AppDisplayName, Loc.S("Balloon.StillRunning"));
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            if (!_shownStillRunningBalloon)
+            {
+                _shownStillRunningBalloon = true;
+                ShowBalloon(AppDisplayName, Loc.S("Balloon.StillRunning"));
+            }
+        };
         _settingsWindow.Show();
         _settingsWindow.Activate();
     }
 
     private void OnTextUpdated(string translated)
     {
+        if (_previewActive) return;
         Dispatcher.Invoke(() =>
         {
-            _leftClickWatcher?.Stop(); // this overlay update is from continuous mode, not a one-off/hover result - click/Space-to-dismiss only applies to those
-            _dismissKeyWatcher?.Stop();
 
             if (string.IsNullOrWhiteSpace(translated))
             {
@@ -519,10 +772,19 @@ public partial class App : Application
                 return;
             }
 
+            RecordHistory(translated);
+            _overlay.FormatSpeaker = _engine.HasSpeaker;
             _overlay.SetText(translated);
-            var region = new Rectangle(_settings.Region.X, _settings.Region.Y, _settings.Region.Width, _settings.Region.Height);
+            var region = _engine.LastArea;
             _overlay.Show();
-            _overlay.PositionRelativeTo(region, _settings.Overlay.Position);
+            var pos = _settings.Overlay.Position;
+            if (!_overlay.CaptureExcluded)
+            {
+                var screen = System.Windows.Forms.Screen.FromRectangle(region).Bounds;
+                pos = region.Top - screen.Top > screen.Bottom - region.Bottom ? OverlayPosition.AboveCaptureArea : OverlayPosition.BelowCaptureArea;
+            }
+            _overlay.PositionRelativeTo(region, pos);
+            if (_quickVisible || _originalHeld) SyncOpacity();
             RestartAutoHideTimer();
         });
     }
@@ -531,14 +793,14 @@ public partial class App : Application
     /// text, or takes them down when the frame is null.</summary>
     private void OnReplacementUpdated(ReplacementFrame? frame)
     {
+        if (_previewActive) { frame?.Dispose(); return; }
         Dispatcher.Invoke(() =>
         {
-            _leftClickWatcher?.Stop(); // same as OnTextUpdated: click/Space-to-dismiss is for one-off results only
-            _dismissKeyWatcher?.Stop();
 
             if (frame is null)
             {
                 _replaceOverlay.Hide();
+                if (_engine.ReplaceModeActive) _overlay.Hide();
                 _autoHideTimer?.Stop();
                 return;
             }
@@ -546,7 +808,10 @@ public partial class App : Application
             try
             {
                 _overlay.Hide();
-                _replaceOverlay.Present(frame, _settings.Overlay);
+                var combined = string.Join("\n", frame.Blocks.Select(b => SubtitleTextProcessor.Combine(b.Speaker, b.Text)));
+                RecordHistory(combined);
+                if (!_replaceOverlay.Present(frame, _settings.Overlay)) { OnTextUpdated(combined); return; }
+                if (_quickVisible || _originalHeld) SyncOpacity();
             }
             finally
             {
@@ -579,8 +844,6 @@ public partial class App : Application
         _autoHideTimer?.Stop();
         _overlay.Hide();
         _replaceOverlay.Hide();
-        _leftClickWatcher?.Stop();
-        _dismissKeyWatcher?.Stop();
     }
 
     private string? _lastErrorMessage;
@@ -602,7 +865,9 @@ public partial class App : Application
     {
         try
         {
-            var exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
+            using var module = process.MainModule;
+            var exePath = module?.FileName;
             if (exePath != null)
             {
                 var extracted = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
@@ -613,19 +878,118 @@ public partial class App : Application
         return System.Drawing.SystemIcons.Application;
     }
 
+    bool _restartCapture;
+    void PauseForSelection(bool pause)
+    {
+        _selecting = pause;
+        if (pause) { _restartCapture = _engine.IsRunning; _oneTimeCts?.Cancel(); _engine.Stop(); DismissOneTimeOverlay(); }
+        else if (_restartCapture) { _restartCapture = false; _engine.Start(); }
+    }
+    private void RecordHistory(string text, string? original = null, long order = 0)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var trimmed = text.Trim();
+        if (order == 0) order = original == null ? _engine.Order : DateTime.UtcNow.Ticks;
+        original ??= _engine.Original;
+        if (_history.Count > 0 && _history[0].Original == original && string.Equals(_history[0].TranslatedText, trimmed, StringComparison.Ordinal))
+            return;
+        var stamp = new DateTime(order, DateTimeKind.Utc).ToLocalTime();
+        if (_history.Any(x => x.Timestamp == stamp && x.Original == original)) return;
+        var index = _history.TakeWhile(x => x.Timestamp > stamp).Count();
+        _history.Insert(index, new TranslationHistoryItem(stamp, trimmed, original));
+        while (_history.Count > MaxHistoryItems)
+            _history.RemoveAt(_history.Count - 1);
+    }
+
+    private void OpenHistory()
+    {
+        if (_historyWindow is { IsVisible: true })
+        {
+            _historyWindow.Activate();
+            return;
+        }
+        _historyWindow = new HistoryWindow(_history, () => { _history.Clear(); _engine.ClearContext(); }, async (item, action, source, target) =>
+        {
+            if (!_history.Contains(item)) throw new InvalidOperationException("Запись больше не доступна / History item expired");
+            if (action == "repeat")
+            {
+                if (!AllowAction()) return;
+                var value = await _engine.Repeat(source, ResetOneTimeCts()); RecordHistory(value, source); return;
+            }
+            if (_settingsWindow != null || _switching || _selecting) throw new InvalidOperationException("Закройте настройки и дождитесь завершения операции / Close settings and wait for the operation to finish");
+            var next = _settings.Clone();
+            if (action == "fix")
+            {
+                var oldRows = item.Original.ReplaceLineEndings("\n").Split('\n');
+                var newRows = source.ReplaceLineEndings("\n").Split('\n');
+                if (oldRows.Length != newRows.Length)
+                    throw new InvalidOperationException("Сохраните число строк / Keep the same line count");
+                var corrections = next.Profile.Game.Corrections;
+                foreach (var k in corrections.Keys.Where(k => corrections[k] == item.Original).ToArray()) corrections[k] = source;
+                corrections[item.Original] = source;
+            }
+            else
+            {
+                var entry = GlossaryProcessor.FindSpeakerEntry(source, next.ActiveGlossaryEntries);
+                if (entry == null) next.ActiveGlossaryEntries.Add(new() { SourceTerm = source, TargetTerm = target });
+                else entry.TargetTerm = target;
+            }
+            if (next.Save())
+            {
+                _switching = true;
+                try { _oneTimeCts?.Cancel(); DismissOneTimeOverlay(); _settings = next; await _engine.ApplySettingsAsync(next); }
+                finally { _switching = false; }
+            }
+        });
+        _historyWindow.Closed += (_, _) => _historyWindow = null;
+        _historyWindow.Show();
+        _historyWindow.Activate();
+    }
+
+    private static string WithHotkey(string label, string? combo) =>
+        string.IsNullOrWhiteSpace(combo) ? label : $"{label} ({combo})";
+
     private void SetupTrayIcon()
     {
         _trayIcon = new System.Windows.Forms.NotifyIcon
         {
             Icon = GetAppIcon(),
             Visible = true,
-            Text = AppDisplayName
+            Text = Loc.S("Tray.StatusPaused")
         };
+        _trayIcon.DoubleClick += (_, _) => OpenSettings();
+        _trayIcon.BalloonTipClicked += (_, _) => OpenSettings();
+        RebuildTrayMenu();
+    }
 
+    private void UpdateTrayRunningState()
+    {
+        if (_trayIcon is null) return;
+        var text = _engine.IsRunning ? Loc.S("Tray.StatusActive") : Loc.S("Tray.StatusPaused");
+        _trayIcon.Text = text.Length <= 63 ? text : text[..63];
+        RebuildTrayMenu();
+    }
+
+    private void RebuildTrayMenu()
+    {
+        if (_trayIcon is null) return;
+
+        var oldMenu = _trayIcon.ContextMenuStrip;
         var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add(Loc.S("Tray.SelectRegion"), null, (_, _) => SelectRegion());
-        menu.Items.Add(Loc.S("Tray.ToggleTranslation"), null, (_, _) => ToggleTranslation());
-        menu.Items.Add(Loc.S("Tray.TranslateOnce"), null, (_, _) => OneTimeTranslate());
+
+        menu.Items.Add(WithHotkey(Loc.S("Tray.SelectRegion"), _settings.Hotkeys.SelectRegion.Combo), null, (_, _) => SelectRegion());
+
+        var toggleItem = new System.Windows.Forms.ToolStripMenuItem(
+            WithHotkey(Loc.S("Tray.ToggleTranslation"), _settings.Hotkeys.ToggleTranslation.Combo),
+            null,
+            (_, _) => ToggleTranslation())
+        {
+            Checked = _engine.IsRunning
+        };
+        menu.Items.Add(toggleItem);
+
+        menu.Items.Add(WithHotkey(Loc.S("Tray.TranslateOnce"), _settings.Hotkeys.OneTimeTranslate.Combo), null, (_, _) => OneTimeTranslate());
+
         var hoverItem = new System.Windows.Forms.ToolStripMenuItem(Loc.S("Tray.HoverTranslate"))
         {
             CheckOnClick = true,
@@ -634,6 +998,14 @@ public partial class App : Application
         hoverItem.CheckedChanged += (_, _) =>
         {
             if (_suppressHoverTrayToggle) return;
+            if (_switching || _selecting || _settingsWindow?.CanSyncHover(_settings.HoverTranslate) == false)
+            {
+                _suppressHoverTrayToggle = true;
+                try { hoverItem.Checked = !string.IsNullOrWhiteSpace(_settings.HoverTranslate.TriggerKey); }
+                finally { _suppressHoverTrayToggle = false; }
+                ShowBalloon(AppDisplayName, "Завершите выбор области или сохраните назначение клавиши / Finish selection or save the shortcut first");
+                return;
+            }
             var triggerBefore = _settings.HoverTranslate.TriggerKey;
             if (hoverItem.Checked)
             {
@@ -647,24 +1019,52 @@ public partial class App : Application
                     _lastHoverTriggerKey = _settings.HoverTranslate.TriggerKey;
                 _settings.HoverTranslate.TriggerKey = "";
             }
-            _settings.Save();
-            // A combo trigger lives with the other RegisterHotKey hotkeys, so (un)registering it
-            // means re-running that path too.
+            if (!_settings.Save())
+            {
+                _settings.HoverTranslate.TriggerKey = triggerBefore;
+                _suppressHoverTrayToggle = true;
+                try { hoverItem.Checked = !string.IsNullOrWhiteSpace(triggerBefore); }
+                finally { _suppressHoverTrayToggle = false; }
+                return;
+            }
+            _settingsWindow?.SyncHover(_settings.HoverTranslate);
             if (IsHoverComboTrigger(triggerBefore) || IsHoverComboTrigger(_settings.HoverTranslate.TriggerKey))
                 RegisterHotkeys();
             ApplyHoverTranslateSetting();
         };
         _hoverTrayMenuItem = hoverItem;
         menu.Items.Add(hoverItem);
-        menu.Items.Add(Loc.S("Tray.Settings"), null, (_, _) => OpenSettings());
+
+        if (_settings.GlossaryProfiles.Count > 0)
+        {
+            var glossaryMenu = new System.Windows.Forms.ToolStripMenuItem(Loc.S("Tray.GlossaryProfile"));
+            foreach (var profile in _settings.GlossaryProfiles)
+            {
+                var captured = profile;
+                var pItem = new System.Windows.Forms.ToolStripMenuItem(captured.Name)
+                {
+                    Checked = captured.Id == _settings.ActiveGlossaryProfileId
+                };
+                pItem.Click += async (_, _) =>
+                {
+                    if (_settings.ActiveGlossaryProfileId == captured.Id) return;
+                    await SwitchProfile(captured.Id);
+                };
+                glossaryMenu.DropDownItems.Add(pItem);
+            }
+            menu.Items.Add(glossaryMenu);
+        }
+
+        menu.Items.Add(WithHotkey(Loc.S("Tray.History"), _settings.Hotkeys.History.Combo), null, (_, _) => OpenHistory());
+        menu.Items.Add(WithHotkey(Loc.S("Tray.Settings"), _settings.Hotkeys.OpenSettings.Combo), null, (_, _) => OpenSettings());
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
         menu.Items.Add(Loc.S("Tray.Help"), null, (_, _) => ShowWelcomeWindow());
         menu.Items.Add(Loc.S("Tray.About"), null, (_, _) => ShowAboutDialog());
         menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
-        menu.Items.Add(Loc.S("Tray.Exit"), null, (_, _) => Shutdown());
+        menu.Items.Add(Loc.S("Tray.Exit"), null, (_, _) => { _resumeAfterPreview = false; Shutdown(); });
+
         _trayIcon.ContextMenuStrip = menu;
-        _trayIcon.DoubleClick += (_, _) => OpenSettings();
-        _trayIcon.BalloonTipClicked += (_, _) => OpenSettings();
+        oldMenu?.Dispose();
     }
 
     private void ShowAboutDialog()
@@ -675,8 +1075,9 @@ public partial class App : Application
 
     private void ShowBalloon(string title, string text)
     {
+        if (_trayIcon == null) return;
         _trayIcon.BalloonTipTitle = title;
-        _trayIcon.BalloonTipText = text;
+        _trayIcon.BalloonTipText = text.Length > 240 ? text[..240] : text;
         _trayIcon.ShowBalloonTip(4000);
     }
 
@@ -688,8 +1089,8 @@ public partial class App : Application
         _dismissKeyWatcher?.Dispose();
         ThemeManager.Unsubscribe();
         _engine?.Dispose();
-        _trayIcon.Visible = false;
-        _trayIcon.Dispose();
+        _monitor.Stop(); _oneTimeCts?.Cancel();
+        if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
         base.OnExit(e);
     }
 }

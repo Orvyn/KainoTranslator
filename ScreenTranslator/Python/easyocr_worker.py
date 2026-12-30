@@ -17,6 +17,8 @@ import argparse
 
 
 def main():
+    sys.stdin.reconfigure(encoding="utf-8-sig")
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--lang", required=True, help="EasyOCR language code, e.g. en, ja, ch_sim, ko, ru")
     parser.add_argument("--gpu", action="store_true", help="Use GPU (requires a CUDA-enabled torch install)")

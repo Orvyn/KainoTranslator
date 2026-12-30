@@ -13,6 +13,7 @@ public partial class WelcomeWindow : Window
     public WelcomeWindow(HotkeySettings hotkeys)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => Themes.ThemeManager.ApplyWindowTitleBar(this);
 
         SubtitleText.Text = Loc.S("Welcome.Subtitle");
         TrayHeaderText.Text = Loc.S("Welcome.TrayHeader");

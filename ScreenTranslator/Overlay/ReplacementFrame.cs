@@ -36,5 +36,21 @@ public sealed class ReplacementFrame : IDisposable
 
     public IReadOnlyList<ReplacementBlock> Blocks { get; }
 
+    public record Prepared(Rectangle Crop, System.Windows.Media.Imaging.BitmapSource Backdrop,
+        System.Windows.Media.Color Foreground, System.Windows.Media.Color Background);
+    public Dictionary<ReplacementBlock, Prepared> Layers { get; } = new();
+    public void Prepare(CancellationToken ct)
+    {
+        foreach (var b in Blocks)
+        {
+            ct.ThrowIfCancellationRequested();
+            var pad = (int)Math.Clamp(b.LineHeight * 0.5, 6, 20);
+            var crop = Rectangle.Intersect(new Rectangle(Point.Empty, Image.Size), Rectangle.Inflate(b.Bounds, pad, pad));
+            if (crop.Width < 2 || crop.Height < 2) continue;
+            var bitmap = TextEraser.Erase(Image, crop, b.Bounds, (int)Math.Clamp(b.LineHeight * 0.3, 3, 12),
+                Math.Max(2, pad - 2), out var fg, out var bg);
+            Layers[b] = new(crop, bitmap, fg, bg);
+        }
+    }
     public void Dispose() => Image.Dispose();
 }

@@ -14,12 +14,13 @@ namespace ScreenTranslator.Translation;
 /// list, a normal direct HttpClient is returned.
 /// Proxy string formats accepted: "host:port", "http://host:port", "http://user:pass@host:port".
 /// </summary>
-public sealed class ProxyManager
+public sealed class ProxyManager : IDisposable
 {
     private readonly List<string> _proxies;
     private readonly bool _rotate;
     private int _index = -1;
     private readonly ConcurrentDictionary<string, HttpClient> _clientCache = new();
+    private bool _disposed;
 
     public ProxyManager(IEnumerable<string> proxies, bool rotate)
     {
@@ -61,7 +62,7 @@ public sealed class ProxyManager
 
     private static HttpClient CreateClient(string? proxyString, TimeSpan timeout)
     {
-        var handler = new HttpClientHandler();
+        var handler = new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false };
         if (!string.IsNullOrWhiteSpace(proxyString))
         {
             var uriString = proxyString.Contains("://") ? proxyString : "http://" + proxyString;
@@ -77,5 +78,14 @@ public sealed class ProxyManager
         }
         var client = new HttpClient(handler) { Timeout = timeout };
         return client;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        foreach (var client in _clientCache.Values)
+            client.Dispose();
+        _clientCache.Clear();
     }
 }

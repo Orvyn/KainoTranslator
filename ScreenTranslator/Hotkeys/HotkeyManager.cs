@@ -47,8 +47,11 @@ public sealed class HotkeyManager : IDisposable
     {
         if (!TryParse(combo, out var modifiers, out var key)) return false;
         var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        if (_handlers.Count >= 0xBFFF) return false;
+        if (_nextId > 0xBFFF) _nextId = 1;
+        while (_handlers.ContainsKey(_nextId)) _nextId = _nextId == 0xBFFF ? 1 : _nextId + 1;
         var id = _nextId++;
-        if (!RegisterHotKey(_source.Handle, id, modifiers, vk)) return false;
+        if (!RegisterHotKey(_source.Handle, id, modifiers | 0x4000u, vk)) return false;
         _handlers[id] = action;
         return true;
     }
@@ -77,7 +80,7 @@ public sealed class HotkeyManager : IDisposable
         if (string.IsNullOrWhiteSpace(combo)) return false;
 
         var parts = combo.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2) return false;
+        if (parts.Length < 2 || combo.Split('+').Any(string.IsNullOrWhiteSpace)) return false;
 
         foreach (var part in parts[..^1])
         {
@@ -91,7 +94,7 @@ public sealed class HotkeyManager : IDisposable
             }
         }
 
-        return Enum.TryParse(parts[^1], true, out key);
+        return Enum.TryParse(parts[^1], true, out key) && Enum.IsDefined(key) && KeyInterop.VirtualKeyFromKey(key) != 0;
     }
 
     public void Dispose()

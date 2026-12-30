@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 using Microsoft.Win32;
 using Application = System.Windows.Application;
 
@@ -23,8 +25,13 @@ public static class ThemeManager
     private const string LightSource = "Themes/Palette.Light.xaml";
     private const string DarkSource = "Themes/Palette.Dark.xaml";
 
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+
     private static ThemeMode _mode = ThemeMode.System;
     private static bool _subscribed;
+    public static bool IsDark { get; private set; }
 
     /// <summary>Sets the mode and (re)applies it immediately. When the mode is System, also
     /// starts listening for Windows theme changes so the app follows them live; any other mode
@@ -76,10 +83,28 @@ public static class ThemeManager
                                || d.Source.OriginalString.EndsWith(DarkSource, StringComparison.OrdinalIgnoreCase)));
         if (existing != null) dictionaries.Remove(existing);
 
+        IsDark = dark;
         dictionaries.Add(new ResourceDictionary
         {
             Source = new Uri(dark ? DarkSource : LightSource, UriKind.Relative)
         });
+
+        foreach (Window win in app.Windows)
+            ApplyWindowTitleBar(win);
+    }
+
+    /// <summary>Matches the native Windows 10/11 title bar of standard chrome windows (History,
+    /// Welcome, About) to the active dark/light palette.</summary>
+    public static void ApplyWindowTitleBar(Window window)
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(window).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var useDark = IsDark ? 1 : 0;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref useDark, sizeof(int));
+        }
+        catch { /* unsupported on older Windows builds - safe to ignore */ }
     }
 
     /// <summary>Reads Windows' own "choose your color" setting for apps (Settings > Personalization

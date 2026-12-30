@@ -12,10 +12,30 @@
         WindowStartupLocation="Manual">
     <Grid>
         <Canvas x:Name="RootCanvas" Background="Transparent">
+            <!-- 4-part dim mask leaves the selected interior 100% transparent so game text stays crisp -->
+            <Rectangle x:Name="DimTop" Fill="#55000000" IsHitTestVisible="False"/>
+            <Rectangle x:Name="DimBottom" Fill="#55000000" IsHitTestVisible="False" Visibility="Collapsed"/>
+            <Rectangle x:Name="DimLeft" Fill="#55000000" IsHitTestVisible="False" Visibility="Collapsed"/>
+            <Rectangle x:Name="DimRight" Fill="#55000000" IsHitTestVisible="False" Visibility="Collapsed"/>
+
+            <!-- Previous capture region guide (dashed outline) -->
+            <Rectangle x:Name="PreviousRegionRect"
+                       Stroke="#AAFFFFFF" StrokeThickness="1.5" StrokeDashArray="5,4"
+                       Fill="Transparent" IsHitTestVisible="False"
+                       Visibility="Collapsed"/>
+
             <Rectangle x:Name="SelectionRect"
                        Stroke="#FF37E0C8" StrokeThickness="2"
-                       Fill="#2237E0C8"
+                       Fill="Transparent" IsHitTestVisible="False"
                        Visibility="Collapsed"/>
+
+            <Border x:Name="SizeBadge"
+                    Background="#CC000000" CornerRadius="4" Padding="6,2"
+                    IsHitTestVisible="False" Visibility="Collapsed">
+                <TextBlock x:Name="SizeBadgeText" Foreground="#FF37E0C8"
+                           FontSize="12" FontWeight="SemiBold" FontFamily="Segoe UI"/>
+            </Border>
+
             <TextBlock x:Name="HintText"
                        Foreground="White" FontSize="18" FontFamily="Segoe UI"
                        Canvas.Left="20" Canvas.Top="20"

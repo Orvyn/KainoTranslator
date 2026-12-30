@@ -67,6 +67,7 @@ public sealed class BareMouseButtonHook : IDisposable
         using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule!;
         _hookHandle = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(curModule.ModuleName!), 0);
+        if (_hookHandle == IntPtr.Zero) System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => System.Windows.MessageBox.Show("KainoTranslator · Input hook unavailable")));
     }
 
     public void Stop()
@@ -76,9 +77,12 @@ public sealed class BareMouseButtonHook : IDisposable
         _hookHandle = IntPtr.Zero;
     }
 
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    private static bool Modified() => GetAsyncKeyState(16) < 0 || GetAsyncKeyState(17) < 0 || GetAsyncKeyState(18) < 0 || GetAsyncKeyState(91) < 0 || GetAsyncKeyState(92) < 0;
+
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && IsMatch(wParam.ToInt32(), lParam))
+        if (nCode >= 0 && IsMatch(wParam.ToInt32(), lParam) && !Modified())
             Tapped?.Invoke();
 
         // Never swallow the click - always pass it through to the next hook / whatever's under the cursor.

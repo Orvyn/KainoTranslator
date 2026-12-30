@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -9,6 +10,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Navigation;
@@ -32,13 +34,13 @@ namespace ScreenTranslator.SettingsUi;
 
 public partial class SettingsWindow : Window
 {
-    public event Action<AppSettings>? SettingsSaved;
+    public event Func<AppSettings, bool, Task>? SettingsSaved;
     public event Action? RequestSelectRegion;
     public event Action? RequestToggleTranslation;
 
     private readonly ObservableCollection<GlossaryEntryViewModel> _glossaryRows = new();
 
-    private readonly AppSettings _working;
+    private AppSettings _working;
     private bool _isTranslationRunning;
     private bool _isLoading; // suppresses color-preview handlers firing while populating fields
     private const string RunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
@@ -47,7 +49,7 @@ public partial class SettingsWindow : Window
     // Shared across "Обновить список" clicks so repeated fetches don't exhaust sockets; this
     // window is the only thing that does model-list fetches, so there's nothing else competing
     // for it that would call for per-call disposal instead.
-    private static readonly HttpClient s_modelFetchHttpClient = new();
+    private System.Threading.CancellationTokenSource? _models;
 
     public SettingsWindow(AppSettings current, bool isTranslationRunning = false)
     {
@@ -74,7 +76,7 @@ public partial class SettingsWindow : Window
             new EnumOption<TranslatorKind>(TranslatorKind.Google, "Google Translate"),
             new EnumOption<TranslatorKind>(TranslatorKind.Yandex, "Yandex Translate"),
             new EnumOption<TranslatorKind>(TranslatorKind.Papago, "Papago"),
-            new EnumOption<TranslatorKind>(TranslatorKind.OpenAiCompatible, "OpenAI-совместимый"),
+            new EnumOption<TranslatorKind>(TranslatorKind.OpenAiCompatible, L("OpenAI-совместимый","OpenAI-compatible")),
         };
 
         OpenAiCompatibleProviderCombo.ItemsSource = new[]
@@ -88,6 +90,7 @@ public partial class SettingsWindow : Window
         OverlayPositionCombo.ItemsSource = new[]
         {
             new EnumOption<OverlayPosition>(OverlayPosition.FixedTopCenterOfScreen, Loc.Current == AppLanguage.English ? "Top-center of screen" : "Вверху экрана по центру"),
+            new EnumOption<OverlayPosition>(OverlayPosition.OverCaptureArea, L("Поверх выбранной области", "Over selected area")),
             new EnumOption<OverlayPosition>(OverlayPosition.BelowCaptureArea, Loc.Current == AppLanguage.English ? "Below capture area" : "Под областью захвата"),
             new EnumOption<OverlayPosition>(OverlayPosition.AboveCaptureArea, Loc.Current == AppLanguage.English ? "Above capture area" : "Над областью захвата"),
             new EnumOption<OverlayPosition>(OverlayPosition.FixedBottomCenterOfScreen, Loc.Current == AppLanguage.English ? "Bottom-center of screen" : "Внизу экрана по центру"),
@@ -110,7 +113,20 @@ public partial class SettingsWindow : Window
 
         _isLoading = true;
         LoadFromSettings();
+        SetupGame();
+        SetupSimpleControls();
+        HookEditor();
         _isLoading = false;
+        _endpoint = EndpointKey();
+        OpenAiCompatibleUrlBox.TextChanged += (_, _) => SwitchEndpoint();
+        Closed += (_, _) => { _models?.Cancel(); _inspection.Cancel(); };
+        OverlayPositionCombo.SelectionChanged += (_, _) => UpdateOverlayPreview();
+        MaxWidthBox.TextChanged += OnOverlayPreviewControlChanged;
+        PreviewToggle.IsVisibleChanged += (_, e) =>
+        {
+            if (!PreviewToggle.IsVisible) EndPreview();
+        };
+        Closing += (_, _) => EndPreview();
 
         UpdateToggleButton();
     }
@@ -146,6 +162,9 @@ public partial class SettingsWindow : Window
         SourceLanguageHeaderText.Text = Loc.S("Settings.SourceLanguageHeader");
         TargetLanguageHeaderText.Text = Loc.S("Settings.TargetLanguageHeader");
         TranslatorHeaderText.Text = Loc.S("Settings.TranslatorHeader");
+        SwapLanguagesButton.ToolTip = Loc.S("Settings.SwapLanguagesTooltip");
+        TestTranslatorButton.Content = Loc.S("Settings.TestTranslatorButton");
+        PreviewToggle.Content = Loc.S("Settings.OverlayPreviewHeader");
 
         DeepLHeaderText.Text = Loc.S("Settings.DeepLHeader");
         DeepLGetKeyRun.Text = Loc.S("Settings.DeepLGetKey");
@@ -271,7 +290,7 @@ public partial class SettingsWindow : Window
         UpdateTranslatorCardVisibility();
         UpdateWindowsOcrLinkVisibility();
 
-        PollingIntervalBox.Text = (_working.PollingIntervalMs / 1000.0).ToString("0.##");
+        PollingIntervalBox.Text = (_working.PollingIntervalMs / 1000.0).ToString("0.###");
         SkipUnchangedCheck.IsChecked = _working.SkipOcrWhenFrameUnchanged;
         AutoStartAfterRegionSelectCheck.IsChecked = _working.AutoStartTranslationAfterRegionSelect;
 
@@ -280,6 +299,7 @@ public partial class SettingsWindow : Window
         OneTimeHotkeyBox.Text = _working.Hotkeys.OneTimeTranslate.Combo;
         RetranslateHotkeyBox.Text = _working.Hotkeys.Retranslate.Combo;
         OpenSettingsHotkeyBox.Text = _working.Hotkeys.OpenSettings.Combo;
+        HistoryHotkeyBox.Text = _working.Hotkeys.History.Combo;
         HoverTriggerKeyBox.Text = _working.HoverTranslate.TriggerKey;
         if (string.IsNullOrEmpty(_working.HoverTranslate.TriggerKey))
         {
@@ -324,6 +344,7 @@ public partial class SettingsWindow : Window
         MaxWidthBox.Text = _working.Overlay.MaxWidth.ToString();
         ClickThroughCheck.IsChecked = _working.Overlay.ClickThrough;
 
+        SpeakerColorBox.Text = _working.Overlay.SpeakerColor;
         TextColorBox.Text = _working.Overlay.TextColor;
         BgColorBox.Text = _working.Overlay.BackgroundColorRgb;
         BgOpacitySlider.Value = _working.Overlay.BackgroundTransparencyPercent;
@@ -363,26 +384,30 @@ public partial class SettingsWindow : Window
     private void PopulateSourceLanguages()
     {
         var kind = (OcrEngineCombo.SelectedItem as EnumOption<OcrEngineKind>)?.Value ?? _working.OcrEngine;
-        SourceLanguageCombo.ItemsSource = LanguageCatalog.ForOcrEngine(kind).OrderBy(l => l.DisplayName).ToList();
-        SourceLanguageCombo.DisplayMemberPath = nameof(LanguageInfo.DisplayName);
+        SourceLanguageCombo.ItemsSource = LanguageCatalog.ForOcrEngine(kind).OrderBy(l => L(l.RussianName, l.DisplayName)).ToList();
+        SourceLanguageCombo.DisplayMemberPath = L(nameof(LanguageInfo.RussianName), nameof(LanguageInfo.DisplayName));
     }
 
     private void PopulateTargetLanguages()
     {
+        var keepTarget = TargetLanguageCombo.SelectedItem as LanguageInfo;
         var kind = (TranslatorCombo.SelectedItem as EnumOption<TranslatorKind>)?.Value ?? _working.Translator;
-        TargetLanguageCombo.ItemsSource = LanguageCatalog.ForTranslator(kind).OrderBy(l => l.DisplayName).ToList();
-        TargetLanguageCombo.DisplayMemberPath = nameof(LanguageInfo.DisplayName);
+        TargetLanguageCombo.ItemsSource = LanguageCatalog.ForTranslator(kind).OrderBy(l => L(l.RussianName, l.DisplayName)).ToList();
+        TargetLanguageCombo.DisplayMemberPath = L(nameof(LanguageInfo.RussianName), nameof(LanguageInfo.DisplayName));
+        if (keepTarget != null && TargetLanguageCombo.Items.Contains(keepTarget)) TargetLanguageCombo.SelectedItem = keepTarget;
     }
 
     private void OnOcrEngineChanged(object sender, SelectionChangedEventArgs e)
     {
-        PopulateSourceLanguages();
-        UpdateOcrHint();
+        var selected = SourceLanguageCombo.SelectedItem; PopulateSourceLanguages(); SourceLanguageCombo.SelectedItem = selected;
+        CheckPack();
         UpdateWindowsOcrLinkVisibility();
     }
 
     private void OnTranslatorChanged(object sender, SelectionChangedEventArgs e)
     {
+        TestTranslatorResultText.Visibility = Visibility.Collapsed;
+        ConnectionStatus.Text = "";
         PopulateTargetLanguages();
         UpdateTranslatorHint();
         UpdateTranslatorCardVisibility();
@@ -432,7 +457,7 @@ public partial class SettingsWindow : Window
 
     // ---------- OpenAI-compatible provider ----------
 
-    private void OnOpenAiCompatibleProviderChanged(object sender, SelectionChangedEventArgs e) => UpdateOpenAiCompatibleProviderUi();
+    private void OnOpenAiCompatibleProviderChanged(object sender, SelectionChangedEventArgs e) { UpdateOpenAiCompatibleProviderUi(); SwitchEndpoint(); }
 
     /// <summary>Shows the raw URL field only for "Custom" (known providers' URLs are fixed - see
     /// OpenAiCompatiblePresets - so showing an editable field for them would just invite someone
@@ -475,16 +500,23 @@ public partial class SettingsWindow : Window
         }
 
         OpenAiCompatibleRefreshModelsButton.IsEnabled = false;
-        var previousText = OpenAiCompatibleModelCombo.Text;
+        var generation = _checks.Token;
         OpenAiCompatibleModelHintText.Text = Loc.S("Settings.OpenAiCompatibleFetchingModels");
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl.TrimEnd('/') + "/models");
+            baseUrl = Policy.Endpoint(baseUrl);
+            _models?.Cancel();
+            _models = CancellationTokenSource.CreateLinkedTokenSource(_inspection.Token, generation);
+            _models.CancelAfter(TimeSpan.FromSeconds(30));
+            var token = _models.Token;
+            using var manager = new ProxyManager(Policy.Local(baseUrl) ? Array.Empty<string>() : ProxyListBox.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), RotateProxyCheck.IsChecked == true);
+            using var request = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/models");
             if (!string.IsNullOrWhiteSpace(key))
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
 
-            using var response = await s_modelFetchHttpClient.SendAsync(request);
-            var body = await response.Content.ReadAsStringAsync();
+            using var response = await manager.GetClient(TimeSpan.FromSeconds(30)).SendAsync(request, token);
+            var body = await response.Content.ReadAsStringAsync(token);
+            token.ThrowIfCancellationRequested();
             if (!response.IsSuccessStatusCode)
             {
                 OpenAiCompatibleModelHintText.Text = string.Format(Loc.S("Settings.OpenAiCompatibleFetchFailed"), (int)response.StatusCode);
@@ -504,16 +536,19 @@ public partial class SettingsWindow : Window
                 return;
             }
 
+            var currentText = OpenAiCompatibleModelCombo.Text;
             OpenAiCompatibleModelCombo.ItemsSource = ids;
-            OpenAiCompatibleModelCombo.Text = previousText; // keep whatever was typed/selected - this only adds the dropdown, it doesn't pick for them
+            OpenAiCompatibleModelCombo.Text = currentText; // keep whatever was typed/selected - this only adds the dropdown, it doesn't pick for them
             OpenAiCompatibleModelHintText.Text = string.Format(Loc.S("Settings.OpenAiCompatibleModelsLoaded"), ids.Count);
         }
         catch (Exception ex)
         {
-            OpenAiCompatibleModelHintText.Text = string.Format(Loc.S("Settings.OpenAiCompatibleFetchError"), ex.Message);
+            if (generation.IsCancellationRequested) OpenAiCompatibleModelHintText.Text = Loc.S("Settings.OpenAiCompatibleModelHint");
+            else OpenAiCompatibleModelHintText.Text = string.Format(Loc.S("Settings.OpenAiCompatibleFetchError"), ex.Message);
         }
         finally
         {
+            _models?.Dispose(); _models = null;
             OpenAiCompatibleRefreshModelsButton.IsEnabled = true;
         }
     }
@@ -532,15 +567,178 @@ public partial class SettingsWindow : Window
         UpdateToggleButton();
     }
 
+    private static readonly Geometry PlayGlyph = Geometry.Parse("M4,2 L14,8 L4,14 Z");
+    private static readonly Geometry PauseGlyph = Geometry.Parse("M3,2 L6.5,2 L6.5,14 L3,14 Z M9.5,2 L13,2 L13,14 L9.5,14 Z");
+
     private void UpdateToggleButton()
     {
-        ToggleButtonIcon.Text = _isTranslationRunning ? "⏸" : "▶";
+        RunLabel.Text = _isTranslationRunning ? L("Остановить", "Stop") : L("Запустить", "Start");
+        ToggleButtonIcon.Data = _isTranslationRunning ? PauseGlyph : PlayGlyph;
         ToggleButton.ToolTip = _isTranslationRunning ? Loc.S("Settings.ToggleOffTooltip") : Loc.S("Settings.ToggleOnTooltip");
+
+        if (RunningStatusText != null && RunningStatusDot != null && RunningStatusPill != null)
+        {
+            RunningStatusText.Text = _isTranslationRunning ? Loc.S("Settings.StatusActive") : Loc.S("Settings.StatusPaused");
+            if (_isTranslationRunning)
+            {
+                var activeColor = Color.FromRgb(0x34, 0xD3, 0x99);
+                RunningStatusDot.Fill = new SolidColorBrush(activeColor);
+                RunningStatusText.Foreground = new SolidColorBrush(activeColor);
+                RunningStatusPill.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x34, 0xD3, 0x99));
+            }
+            else
+            {
+                RunningStatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "SubTextBrush");
+                RunningStatusText.SetResourceReference(TextBlock.ForegroundProperty, "SubTextBrush");
+                RunningStatusPill.SetResourceReference(Border.BorderBrushProperty, "BorderBrush2");
+            }
+        }
     }
 
     // ---------- Overlay color/opacity previews ----------
-    private void OnTextColorChanged(object sender, TextChangedEventArgs e) => UpdateColorPreview(TextColorPreview, TextColorBox.Text);
-    private void OnBgColorChanged(object sender, TextChangedEventArgs e) => UpdateColorPreview(BgColorPreview, BgColorBox.Text);
+    private void OnTextColorChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateColorPreview(TextColorPreview, TextColorBox.Text);
+        UpdateOverlayPreview();
+    }
+
+    private void OnBgColorChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateColorPreview(BgColorPreview, BgColorBox.Text);
+        UpdateOverlayPreview();
+    }
+
+    private void OnOverlayPreviewControlChanged(object sender, TextChangedEventArgs e) => UpdateOverlayPreview();
+    private void OnOverlayPreviewRadioChanged(object sender, RoutedEventArgs e) => UpdateOverlayPreview();
+
+    public event Action<OverlaySettings?>? PreviewChanged;
+
+    public void EndPreview() => PreviewToggle.IsChecked = false;
+
+    private void PreviewToggled(object sender, RoutedEventArgs e)
+    {
+        if (PreviewToggle.IsChecked == true) UpdateOverlayPreview();
+        else PreviewChanged?.Invoke(null);
+    }
+
+    private void UpdateOverlayPreview()
+    {
+        if (_isLoading || PreviewToggle?.IsChecked != true) return;
+        var saved = _working.Overlay;
+        PreviewChanged?.Invoke(new OverlaySettings
+        {
+            DisplayMode = DisplayModeReplaceRadio.IsChecked == true
+                ? OverlayDisplayMode.ReplaceText : OverlayDisplayMode.Panel,
+            Position = (OverlayPositionCombo.SelectedItem as EnumOption<OverlayPosition>)?.Value ?? saved.Position,
+            FontFamily = saved.FontFamily,
+            FontSize = InputValues.Number(FontSizeBox.Text, out var size) && double.IsFinite(size)
+                ? Math.Clamp(size, 8, 96) : saved.FontSize,
+            MaxWidth = int.TryParse(MaxWidthBox.Text, out var width) ? Math.Max(150, width) : saved.MaxWidth,
+            SpeakerColor = SpeakerColorBox.Text.Trim(),
+            TextColor = TextColorBox.Text,
+            BackgroundColorRgb = BgColorBox.Text,
+            BackgroundTransparencyPercent = (int)BgOpacitySlider.Value,
+            OutlineColor = saved.OutlineColor,
+            OutlineMode = OutlineShadowRadio.IsChecked == true ? TextOutlineMode.Shadow
+                : OutlineNoneRadio.IsChecked == true ? TextOutlineMode.None : TextOutlineMode.Outline,
+            MinReplaceFont = int.TryParse(MinFontBox.Text, out var min) ? Math.Clamp(min, 8, 36) : 12,
+            ClickThrough = true
+        });
+    }
+
+    private void OnSwapLanguagesClick(object sender, RoutedEventArgs e)
+    {
+        if (SourceLanguageCombo.SelectedItem is not LanguageInfo srcLang ||
+            TargetLanguageCombo.SelectedItem is not LanguageInfo dstLang)
+            return;
+
+        if (srcLang.Key == "auto") return;
+
+        var newSource = (SourceLanguageCombo.ItemsSource as IEnumerable<LanguageInfo>)
+            ?.FirstOrDefault(l => l.Key == dstLang.Key);
+        var newTarget = (TargetLanguageCombo.ItemsSource as IEnumerable<LanguageInfo>)
+            ?.FirstOrDefault(l => l.Key == srcLang.Key);
+
+        if (newSource == null || newTarget == null)
+        {
+            StatusText.Text = L("Этот язык недоступен для обратного перевода.", "The reverse direction is unavailable.");
+            ScheduleStatusTextClear(); return;
+        }
+        else
+        {
+            SourceLanguageCombo.SelectedItem = newSource;
+            TargetLanguageCombo.SelectedItem = newTarget;
+        }
+    }
+
+    private async void OnTestTranslatorClick(object sender, RoutedEventArgs e)
+    {
+        var generation = _checks.Token;
+        TestTranslatorButton.IsEnabled = false;
+        TestTranslatorResultText.Visibility = Visibility.Visible;
+        TestTranslatorResultText.Foreground = System.Windows.Media.Brushes.Gray;
+        TestTranslatorResultText.Text = Loc.S("Settings.TestTranslatorRunning");
+
+        try
+        {
+            var probe = _working.Clone();
+            if (TranslatorCombo.SelectedItem is EnumOption<TranslatorKind> trOpt)
+                probe.Translator = trOpt.Value;
+            if (SourceLanguageCombo.SelectedItem is LanguageInfo srcLang)
+                probe.SourceLanguageKey = srcLang.Key;
+            if (TargetLanguageCombo.SelectedItem is LanguageInfo dstLang)
+                probe.TargetLanguageKey = dstLang.Key;
+
+            probe.ApiKeys.DeepLApiKey = DeepLKeyBox.Text.Trim();
+            probe.ApiKeys.DeepLUseProEndpoint = DeepLProCheck.IsChecked == true;
+            probe.ApiKeys.GoogleApiKey = GoogleKeyBox.Text.Trim();
+            probe.ApiKeys.YandexApiKey = YandexKeyBox.Text.Trim();
+            probe.ApiKeys.YandexFolderId = YandexFolderBox.Text.Trim();
+            probe.ApiKeys.PapagoClientId = PapagoIdBox.Text.Trim();
+            probe.ApiKeys.PapagoClientSecret = PapagoSecretBox.Text.Trim();
+            if (OpenAiCompatibleProviderCombo.SelectedItem is EnumOption<string> provOpt)
+                probe.ApiKeys.OpenAiCompatibleProvider = provOpt.Value;
+            probe.ApiKeys.OpenAiCompatibleBaseUrl = OpenAiCompatibleUrlBox.Text.Trim();
+            probe.ApiKeys.OpenAiCompatibleModel = OpenAiCompatibleModelCombo.Text.Trim();
+            probe.ApiKeys.OpenAiCompatibleApiKey = OpenAiCompatibleKeyBox.Text.Trim();
+            probe.ProxyList = ProxyListBox.Text
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(l => l.Length > 0)
+                .ToList();
+            probe.RotateProxyPerRequest = RotateProxyCheck.IsChecked == true;
+
+            if (SourceLanguageCombo.SelectedItem == null || TargetLanguageCombo.SelectedItem == null)
+        {
+            TranslationTab.IsSelected = true;
+            var missing = SourceLanguageCombo.SelectedItem == null ? SourceLanguageCombo : TargetLanguageCombo;
+            missing.Focus(); missing.BringIntoView();
+            throw new InvalidOperationException(L("Выберите доступный язык.", "Select an available language."));
+        }
+            Policy.Check(probe.Translator, probe.SourceLanguageKey, probe.TargetLanguageKey);
+            var translator = TranslatorFactory.Create(probe, out var proxies);
+            using var proxyScope = proxies;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(_inspection.Token, generation);
+            cts.CancelAfter(TimeSpan.FromSeconds(65));
+            var sw = Stopwatch.StartNew();
+            var sample = await translator.TranslateAsync(Policy.Sample(probe.SourceLanguageKey), probe.SourceLanguageKey, probe.TargetLanguageKey, cts.Token);
+            if (generation.IsCancellationRequested) return;
+            if (string.IsNullOrWhiteSpace(sample)) throw new InvalidOperationException("Empty response");
+            sw.Stop();
+
+            TestTranslatorResultText.Foreground = System.Windows.Media.Brushes.MediumSeaGreen;
+            TestTranslatorResultText.Text = string.Format(Loc.S("Settings.TestTranslatorSuccess"), sw.ElapsedMilliseconds, sample.Trim());
+        }
+        catch (Exception ex)
+        {
+            if (generation.IsCancellationRequested) return;
+            TestTranslatorResultText.Foreground = System.Windows.Media.Brushes.IndianRed;
+            TestTranslatorResultText.Text = string.Format(Loc.S("Settings.TestTranslatorError"), ex.Message);
+        }
+        finally
+        {
+            TestTranslatorButton.IsEnabled = true;
+        }
+    }
 
     private static void UpdateColorPreview(Border preview, string hex)
     {
@@ -554,7 +752,11 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void OnBgOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateBgOpacityLabel();
+    private void OnBgOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateBgOpacityLabel();
+        UpdateOverlayPreview();
+    }
 
     private void UpdateBgOpacityLabel()
     {
@@ -586,10 +788,12 @@ public partial class SettingsWindow : Window
     private void OnDisplayModeChanged(object sender, RoutedEventArgs e)
     {
         var replace = DisplayModeReplaceRadio.IsChecked == true;
+        PositionCard.Visibility = ExactColors.Visibility = OpacityControls.Visibility = LooksCard.Visibility = replace ? Visibility.Collapsed : Visibility.Visible;
         PositionCard.IsEnabled = !replace;
-        ColorCard.IsEnabled = !replace;
+
         PositionCard.Opacity = replace ? 0.45 : 1;
-        ColorCard.Opacity = replace ? 0.45 : 1;
+
+        UpdateOverlayPreview();
     }
 
     private void OnAutoHideCheckChanged(object sender, RoutedEventArgs e)
@@ -601,13 +805,23 @@ public partial class SettingsWindow : Window
     // ---------- Glossary ----------
     private void OnAddGlossaryEntryClick(object sender, RoutedEventArgs e)
     {
-        _glossaryRows.Add(new GlossaryEntryViewModel());
+        FilterBox.Clear();
+        _glossaryRows.Insert(0, new GlossaryEntryViewModel());
+        ShowTermCount();
+        Dispatcher.BeginInvoke(new Action(() => {
+            if (GlossaryItemsControl.ItemContainerGenerator.ContainerFromIndex(0) is FrameworkElement row)
+            { row.BringIntoView(); row.MoveFocus(new TraversalRequest(FocusNavigationDirection.First)); }
+        }));
     }
 
     private void OnRemoveGlossaryEntryClick(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).DataContext is GlossaryEntryViewModel row)
+        {
+            _deletedTerms.Push((_glossaryRows.IndexOf(row), row));
             _glossaryRows.Remove(row);
+            ShowTermCount();
+        }
     }
 
     // ---------- Glossary profiles ----------
@@ -624,9 +838,11 @@ public partial class SettingsWindow : Window
 
     private void LoadGlossaryRowsFrom(GlossaryProfile profile)
     {
+        _deletedTerms.Clear();
+        FilterBox.Clear();
         _glossaryRows.Clear();
         foreach (var entry in profile.Entries)
-            _glossaryRows.Add(new GlossaryEntryViewModel { SourceTerm = entry.SourceTerm, TargetTerm = entry.TargetTerm });
+            _glossaryRows.Add(new GlossaryEntryViewModel { SourceTerm = entry.SourceTerm, Notes = entry.Notes, TargetTerm = entry.TargetTerm });
     }
 
     /// <summary>Writes the currently-shown rows back into the given profile's Entries. Called
@@ -638,20 +854,34 @@ public partial class SettingsWindow : Window
 
         profile.Entries = _glossaryRows
             .Where(r => !string.IsNullOrWhiteSpace(r.SourceTerm))
-            .Select(r => new GlossaryEntry { SourceTerm = r.SourceTerm.Trim(), TargetTerm = r.TargetTerm.Trim() })
+            .Select(r => new GlossaryEntry { SourceTerm = r.SourceTerm.Trim(), Notes = r.Notes.Trim(), TargetTerm = r.TargetTerm.Trim() })
             .ToList();
     }
 
     /// <summary>Switches editing to the given profile. Callers that just added/removed a profile
     /// from _working.GlossaryProfiles call this afterwards to bring the UI in line.</summary>
-    private void SwitchEditingProfile(GlossaryProfile profile)
+    private bool SwitchEditingProfile(GlossaryProfile profile)
     {
+        if (!_isLoading && _editingGlossaryProfileId != profile.Id)
+        {
+            if (_working.GlossaryProfiles.Any(p => p.Id == _editingGlossaryProfileId))
+            {
+                if (!ValidRows()) return false;
+                try { ApplyUiToWorking(); ValidateGame(); }
+                catch (Exception ex) { Warn(ex.Message); return false; }
+                StoreGame();
+            }
+            _working.ActiveGlossaryProfileId = profile.Id;
+            LoadGame(profile);
+        }
         _editingGlossaryProfileId = profile.Id;
         LoadGlossaryRowsFrom(profile);
+        ShowTermCount();
 
         _suppressGlossaryProfileNameEvent = true;
         GlossaryProfileNameBox.Text = profile.Name;
         _suppressGlossaryProfileNameEvent = false;
+        return true;
     }
 
     private void OnGlossaryProfileNameChanged(object sender, TextChangedEventArgs e)
@@ -660,7 +890,7 @@ public partial class SettingsWindow : Window
         var profile = _working.GlossaryProfiles.FirstOrDefault(p => p.Id == _editingGlossaryProfileId);
         if (profile is null) return;
 
-        profile.Name = GlossaryProfileNameBox.Text;
+        profile.Name = GlossaryProfileNameBox.Text; GameTitle.Text = profile.Name;
     }
 
     /// <summary>Shows every profile in a dropdown menu off the "▾" button - picking one commits
@@ -697,9 +927,9 @@ public partial class SettingsWindow : Window
     {
         CommitGlossaryRowsToProfile(_editingGlossaryProfileId);
 
-        var profile = new GlossaryProfile { Name = NextDefaultGlossaryProfileName() };
+        var profile = new GlossaryProfile { Name = UniqueName(NextDefaultGlossaryProfileName()) };
         _working.GlossaryProfiles.Add(profile);
-        SwitchEditingProfile(profile);
+        if (!SwitchEditingProfile(profile)) { _working.GlossaryProfiles.Remove(profile); return; }
     }
 
     private void OnDeleteGlossaryProfileClick(object sender, RoutedEventArgs e)
@@ -714,6 +944,7 @@ public partial class SettingsWindow : Window
 
         var current = _working.GlossaryProfiles.FirstOrDefault(p => p.Id == _editingGlossaryProfileId);
         if (current is null) return;
+        if (System.Windows.MessageBox.Show(current.Name + " — " + DeleteGlossaryProfileButton.Content + "?", Title, MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         _working.GlossaryProfiles.Remove(current);
         SwitchEditingProfile(_working.GlossaryProfiles[0]);
     }
@@ -727,8 +958,10 @@ public partial class SettingsWindow : Window
 
     private void OnExportGlossaryClick(object sender, RoutedEventArgs e)
     {
+        if (!ValidRows()) return;
         CommitGlossaryRowsToProfile(_editingGlossaryProfileId);
         var profile = _working.GlossaryProfiles.First(p => p.Id == _editingGlossaryProfileId);
+        if (profile.Entries.Count == 0) { Warn(L("Сначала добавьте термин.", "Add a term before exporting.")); return; }
 
         var dlg = new SaveFileDialog
         {
@@ -741,7 +974,9 @@ public partial class SettingsWindow : Window
         try
         {
             var json = JsonSerializer.Serialize(profile.Entries, GlossaryFileJsonOptions);
-            File.WriteAllText(dlg.FileName, json);
+            var temp = dlg.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try { File.WriteAllText(temp, json); File.Move(temp, dlg.FileName, true); }
+            finally { try { File.Delete(temp); } catch { } }
             StatusText.Foreground = System.Windows.Media.Brushes.Gray;
             StatusText.Text = string.Format(Loc.S("Settings.GlossaryExported"), profile.Name);
         }
@@ -763,6 +998,14 @@ public partial class SettingsWindow : Window
         {
             var json = File.ReadAllText(dlg.FileName);
             entries = JsonSerializer.Deserialize<List<GlossaryEntry>>(json, GlossaryFileJsonOptions);
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (entries != null) for (int i = 0; i < entries.Count; i++)
+                {
+                    var item = entries[i];
+                    if (item == null || string.IsNullOrWhiteSpace(item.SourceTerm) || !used.Add(item.SourceTerm.Trim()))
+                        throw new InvalidDataException($"Пустая запись или повтор / Invalid or duplicate row {i + 1}");
+                    item.Notes ??= ""; item.TargetTerm ??= "";
+                }
         }
         catch (Exception ex)
         {
@@ -782,9 +1025,9 @@ public partial class SettingsWindow : Window
 
         CommitGlossaryRowsToProfile(_editingGlossaryProfileId);
 
-        var profile = new GlossaryProfile { Name = Path.GetFileNameWithoutExtension(dlg.FileName), Entries = entries };
+        var profile = new GlossaryProfile { Name = UniqueName(Path.GetFileNameWithoutExtension(dlg.FileName)), Entries = entries };
         _working.GlossaryProfiles.Add(profile);
-        SwitchEditingProfile(profile);
+        if (!SwitchEditingProfile(profile)) { _working.GlossaryProfiles.Remove(profile); return; }
 
         StatusText.Foreground = System.Windows.Media.Brushes.Gray;
         StatusText.Text = string.Format(Loc.S("Settings.GlossaryImported"), profile.Name);
@@ -828,6 +1071,7 @@ public partial class SettingsWindow : Window
 
     private void OnHotkeyBoxPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Tab || e.Key == Key.Escape) return;
         e.Handled = true;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
@@ -836,7 +1080,7 @@ public partial class SettingsWindow : Window
             ((TextBox)sender).Text = ""; // no hotkey bound for this action
             return;
         }
-        if (IsModifierKey(key)) return; // wait for a non-modifier key
+        if (IsModifierKey(key) || key is Key.None or Key.DeadCharProcessed or Key.ImeProcessed) return; // wait for a non-modifier key
 
         var modifiers = Keyboard.Modifiers;
         if (modifiers == ModifierKeys.None) return; // require at least one modifier for a system-wide hotkey
@@ -875,11 +1119,13 @@ public partial class SettingsWindow : Window
     private void OnHoverTriggerKeyBoxPreviewKeyDown(object sender, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (key == Key.Tab) return;
+        if (key is Key.Tab or Key.Escape) return;
 
         e.Handled = true;
-        if (key is Key.None or Key.DeadCharProcessed) return;
+        if (key is Key.None or Key.DeadCharProcessed or Key.ImeProcessed) return;
 
+        if (key == Key.Back && Keyboard.Modifiers == ModifierKeys.None)
+        { HoverTriggerKeyBox.Clear(); HoverModeOffRadio.IsChecked = true; return; }
         var isModifier = IsModifierKey(key);
         if (isModifier && e.IsRepeat) return; // auto-repeat of a held modifier must not overwrite a combo being built
 
@@ -908,22 +1154,35 @@ public partial class SettingsWindow : Window
     }
 
     // ---------- Save / Close ----------
-    private void OnSaveClick(object sender, RoutedEventArgs e)
+    private async void OnSaveClick(object sender, RoutedEventArgs e)
     {
         try
         {
+            if (!ValidRows()) return;
             ApplyUiToWorking();
+            ValidateGame();
+            StoreGame();
+            RememberEndpoint();
+            var updated = _working.Clone();
+            if (!updated.Save()) return;
+            var startupOk = ApplyRunAtStartup(updated.RunAtWindowsStartup);
+            var submitted = Route();
+            SaveButton.IsEnabled = false;
+            bool autoStart = updated.AutoStartTranslationAfterRegionSelect && updated.Region.HasRegion &&
+                _newMainAreas.Contains(updated.ActiveGlossaryProfileId);
+            _newMainAreas.Clear();
+            try { if (SettingsSaved != null) await SettingsSaved(updated, autoStart); }
+            finally { SaveButton.IsEnabled = true; }
+            _savedRoute = submitted;
+            if (!startupOk) { Warn(L("Настройки сохранены. Не удалось изменить автозапуск Windows.", "Saved. Windows startup could not be changed.")); return; }
         }
         catch (Exception ex)
         {
-            StatusText.Text = (Loc.Current == AppLanguage.English ? "Invalid value: " : "Некорректное значение: ") + ex.Message;
-            StatusText.Foreground = System.Windows.Media.Brushes.IndianRed;
+            Warn(ex.Message);
             return;
         }
 
-        _working.Save();
-        ApplyRunAtStartup(_working.RunAtWindowsStartup);
-        SettingsSaved?.Invoke(_working);
+
 
         StatusText.Foreground = System.Windows.Media.Brushes.Gray;
         StatusText.Text = Loc.S("Settings.Saved");
@@ -946,14 +1205,26 @@ public partial class SettingsWindow : Window
 
     private void ApplyUiToWorking()
     {
+        if (SourceLanguageCombo.SelectedItem == null || TargetLanguageCombo.SelectedItem == null)
+        {
+            TranslationTab.IsSelected = true;
+            var missing = SourceLanguageCombo.SelectedItem == null ? SourceLanguageCombo : TargetLanguageCombo;
+            missing.Focus(); missing.BringIntoView();
+            throw new InvalidOperationException(L("Выберите доступный язык.", "Select an available language."));
+        }
         _working.OcrEngine = ((EnumOption<OcrEngineKind>)OcrEngineCombo.SelectedItem).Value;
         _working.SourceLanguageKey = ((LanguageInfo)SourceLanguageCombo.SelectedItem).Key;
 
         _working.Translator = ((EnumOption<TranslatorKind>)TranslatorCombo.SelectedItem).Value;
         _working.TargetLanguageKey = ((LanguageInfo)TargetLanguageCombo.SelectedItem).Key;
 
-        var seconds = double.Parse(PollingIntervalBox.Text);
-        _working.PollingIntervalMs = Math.Clamp((int)Math.Round(seconds * 1000), 100, 5000);
+        if (!EditorRules.TryInterval(PollingIntervalBox.Text, out var interval))
+        {
+            TranslationTab.IsSelected = true;
+            PollingIntervalBox.Focus(); PollingIntervalBox.BringIntoView();
+            throw new InvalidOperationException(L("Интервал от 0,1 до 5 секунд", "Interval must be 0.1 to 5 seconds"));
+        }
+        _working.PollingIntervalMs = interval;
         _working.SkipOcrWhenFrameUnchanged = SkipUnchangedCheck.IsChecked == true;
         _working.AutoStartTranslationAfterRegionSelect = AutoStartAfterRegionSelectCheck.IsChecked == true;
 
@@ -962,6 +1233,7 @@ public partial class SettingsWindow : Window
         RequireHotkey(OneTimeHotkeyBox.Text);
         RequireHotkey(RetranslateHotkeyBox.Text);
         RequireHotkey(OpenSettingsHotkeyBox.Text);
+        RequireHotkey(HistoryHotkeyBox.Text);
         var hoverOff = HoverModeOffRadio.IsChecked == true;
         if (!hoverOff) RequireTrigger(HoverTriggerKeyBox.Text);
         _working.Hotkeys.SelectRegion.Combo = SelectRegionHotkeyBox.Text;
@@ -969,6 +1241,7 @@ public partial class SettingsWindow : Window
         _working.Hotkeys.OneTimeTranslate.Combo = OneTimeHotkeyBox.Text;
         _working.Hotkeys.Retranslate.Combo = RetranslateHotkeyBox.Text;
         _working.Hotkeys.OpenSettings.Combo = OpenSettingsHotkeyBox.Text;
+        _working.Hotkeys.History.Combo = HistoryHotkeyBox.Text;
         // "Off" is its own radio now rather than an empty box, so it wins regardless of what's
         // still sitting in the (hidden) trigger box - that text is kept around only so flipping
         // back to Immediate/Confirm doesn't force a re-pick.
@@ -998,12 +1271,21 @@ public partial class SettingsWindow : Window
 
         _working.Overlay.DisplayMode = DisplayModeReplaceRadio.IsChecked == true ? OverlayDisplayMode.ReplaceText : OverlayDisplayMode.Panel;
         _working.Overlay.Position = ((EnumOption<OverlayPosition>)OverlayPositionCombo.SelectedItem).Value;
-        _working.Overlay.FontSize = double.Parse(FontSizeBox.Text);
-        _working.Overlay.MaxWidth = int.Parse(MaxWidthBox.Text);
+        if (!InputValues.Number(FontSizeBox.Text, out var size) || size < 8 || size > 96)
+            throw InvalidAppearance(FontSizeBox, L("Размер шрифта от 8 до 96", "Font size must be 8–96"));
+        if (!int.TryParse(MaxWidthBox.Text, out var width) || width < 150 || width > 32768)
+            throw InvalidAppearance(MaxWidthBox, L("Ширина от 150 до 32768 пикселей", "Width must be 150–32768 pixels"));
+        _working.Overlay.FontSize = size;
+        _working.Overlay.MaxWidth = width;
         _working.Overlay.ClickThrough = ClickThroughCheck.IsChecked == true;
 
-        _working.Overlay.TextColor = ValidateColor(TextColorBox.Text, Loc.S("Settings.TextColorLabel"));
-        _working.Overlay.BackgroundColorRgb = ValidateColor(BgColorBox.Text, Loc.S("Settings.BgColorLabel"));
+        var accent = SpeakerColorBox.Text.Trim();
+        if (accent.Length == 0) SpeakerColorBox.Text = accent = OverlaySettings.DefaultSpeakerColor;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(accent, "^#[0-9a-fA-F]{6}$"))
+            throw InvalidAppearance(SpeakerColorBox, L("Для имени укажите цвет в формате #RRGGBB.", "Use #RRGGBB for the name."));
+        _working.Overlay.SpeakerColor = accent;
+        _working.Overlay.TextColor = ReadColor(TextColorBox, TextColorLabel.Text);
+        _working.Overlay.BackgroundColorRgb = ReadColor(BgColorBox, BgColorLabel.Text);
         _working.Overlay.BackgroundTransparencyPercent = (int)BgOpacitySlider.Value;
 
         _working.Overlay.OutlineMode = OutlineShadowRadio.IsChecked == true ? TextOutlineMode.Shadow
@@ -1011,10 +1293,14 @@ public partial class SettingsWindow : Window
             : TextOutlineMode.Outline;
 
         _working.Overlay.AutoHideEnabled = AutoHideCheck.IsChecked == true;
-        _working.Overlay.AutoHideSeconds = Math.Clamp(int.Parse(AutoHideSecondsBox.Text), 1, 120);
+        if (int.TryParse(AutoHideSecondsBox.Text, out var duration) && duration is >= 1 and <= 120)
+            _working.Overlay.AutoHideSeconds = duration;
+        else if (_working.Overlay.AutoHideEnabled)
+            throw InvalidAppearance(AutoHideSecondsBox, L("Время показа от 1 до 120 секунд", "Display duration must be 1–120 seconds"));
         _working.Overlay.DismissOnClickOrSpace = DismissOnClickOrSpaceCheck.IsChecked == true;
 
-        _working.TesseractDataPath = TesseractPathBox.Text.Trim();
+        _working.TesseractDataPath = string.IsNullOrWhiteSpace(TesseractPathBox.Text) ? "./tessdata" : TesseractPathBox.Text.Trim();
+        if (_working.OcrEngine == OcrEngineKind.Tesseract) _ = Path.GetFullPath(_working.TesseractDataPath, AppContext.BaseDirectory);
         _working.EasyOcrPythonExePath = EasyOcrPythonBox.Text.Trim();
         _working.EasyOcrUseGpu = EasyOcrGpuCheck.IsChecked == true;
         _working.RunAtWindowsStartup = RunAtStartupCheck.IsChecked == true;
@@ -1060,16 +1346,16 @@ public partial class SettingsWindow : Window
     {
         // Only called for the "Immediate"/"Confirm" modes now - "Off" (an empty trigger) never
         // reaches this, see the hoverOff check at the call site.
-        if (trigger.StartsWith("Mouse:", StringComparison.Ordinal))
+        if (trigger.StartsWith("Mouse:", StringComparison.OrdinalIgnoreCase))
         {
-            if (Enum.TryParse<Hotkeys.HoverMouseButton>(trigger["Mouse:".Length..], out _)) return;
+            if (Enum.TryParse<Hotkeys.HoverMouseButton>(trigger["Mouse:".Length..], true, out var mouse) && Enum.IsDefined(mouse)) return;
         }
         else if (trigger.Contains('+'))
         {
             RequireHotkey(trigger);
             return;
         }
-        else if (Enum.TryParse<Key>(trigger, out _))
+        else if (Enum.TryParse<Key>(trigger, true, out var key) && Enum.IsDefined(key) && key != Key.None)
         {
             return;
         }
@@ -1080,23 +1366,25 @@ public partial class SettingsWindow : Window
         throw new InvalidOperationException(message);
     }
 
-    private static void ApplyRunAtStartup(bool enabled)
+    private static bool ApplyRunAtStartup(bool enabled)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
-            if (key == null) return;
+            if (key == null) return !enabled;
             if (enabled)
             {
-                var exePath = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
-                if (exePath != null) key.SetValue(RunKeyName, $"\"{exePath}\"");
+                var exePath = Environment.ProcessPath;
+                if (exePath == null) return false;
+                key.SetValue(RunKeyName, $"\"{exePath}\"");
             }
             else
             {
                 key.DeleteValue(RunKeyName, throwOnMissingValue: false);
             }
+            return true;
         }
-        catch { /* best effort - not worth failing Save over */ }
+        catch { return false; }
     }
 
     // ---------- Custom window chrome (no native title bar - see WindowStyle="None" in XAML) ----------

@@ -1,0 +1,127 @@
+Linux, .NET SDK 8.0.408. Simulated screen, OCR, translation and rendering. Windows-only tests skipped. Python worker uses a simulated reader.
+PASS 1 English wrap
+PASS 2 Japanese wrap
+PASS 3 speaker
+PASS 4 single kanji
+PASS 5 Unicode, overlapping and numeric terms
+PASS 6 mixed placeholders
+PASS 7 Papago pair
+PASS 8 probe language
+PASS 9 HTTPS
+PASS 10 loopback
+PASS 11 draft isolation
+PASS 12 initial
+PASS 13 number changed
+PASS 14 empty panel
+PASS 15 static retry
+PASS 16 no duplicate retry
+PASS 17 slow started
+PASS 18 fresh result
+PASS 19 out-of-order response retained in history
+PASS 20 no late publication
+PASS 21 keep original speaker
+PASS 22 speaker context
+PASS 23 new game
+PASS 24 clear context
+PASS 25 overlay single kanji
+PASS 26 static empty overlay
+PASS 27 only simulated failure
+PASS 28 preserve negative
+PASS 29 disable names
+PASS 30 menu lines
+PASS 31 list has no speaker
+PASS 32 multi-block correction
+PASS 33 flowing sentence
+PASS 34 known name in unified layout
+PASS 35 two choices
+PASS 36 first answer
+PASS 37 changed context
+PASS 38 same input, new context
+PASS 39 explicit refresh
+PASS 40 fresh after explicit refresh
+PASS 41 single request, no stale overwrite
+PASS 42 stopped refresh
+PASS 43 stopped refresh rechecks frame
+PASS 44 stopping in flight
+PASS 45 new session
+PASS 46 no prior session publication
+PASS 47 hover does not send unbounded block
+PASS 48 profile correction
+PASS 49 switch profile
+PASS 50 restore profile
+PASS 51 normalize nulls
+PASS 52 backup restored to disk
+PASS 53 backup persists on next launch
+PASS 54 missing primary
+PASS 55 old flag ignored, profile preserved
+PASS 56 duplicate ids and bounds
+PASS 57 inspection preserves corrected lines and boxes
+PASS 58 empty inspection clears old result
+PASS 59 inspection does not call translator
+PASS 60 shared defaults
+PASS 61 profile defaults
+PASS 62 comma interval
+PASS 63 point interval
+PASS 64 interval limits
+PASS 65 invalid intervals
+PASS 66 match original
+PASS 67 match translation
+PASS 68 match note
+PASS 69 clear search
+PASS 70 all localized language labels
+PASS 71 service language metadata unchanged
+PASS 72 process extension
+PASS 73 process normalized
+PASS 74 process suffix retained
+PASS 75 canonical shortcut modifiers
+PASS 76 windows shortcut alias
+PASS 77 distinct bindings
+PASS 78 mouse binding case
+PASS 79 prevent non-importable duplicate export
+PASS 80 do not drop orphan notes
+PASS 81 do not drop orphan translation
+PASS 82 empty draft and original-only term
+PASS 83 overlap allowed
+PASS 84 millisecond midpoint
+PASS 85 custom interval precision
+PASS 86 reject upper overflow
+PASS 87 legacy shortcuts preserved
+PASS 88 fixed accent and optional history
+PASS 89 shortcut round trip
+PASS 90 profile restores accent
+PASS 91 reset accent
+PASS 92 previous automatic name on light background
+PASS 93 background does not change name color
+PASS 94 accent draft isolation
+PASS 95 monitor wide automatic band
+PASS 96 top edge on secondary display
+PASS 97 bottom edge on secondary display
+PASS 98 legacy box stays inside monitor
+PASS 99 manual size clamped
+PASS 100 4K ignores manual size
+PASS 101 keep full long line and discard distant block
+PASS 102 empty hover selects nothing
+PASS 103 unmarked speaker before sentence
+PASS 104 Japanese name before quotation
+PASS 105 menu is not a name
+PASS 106 explicit speaker opt-out
+PASS 107 legacy hover binding
+PASS 108 shared 2.0 region after glossary switch
+PASS 109 shared 2.0 context after glossary switch
+PASS 110 legacy dictionary selected
+PASS 111 legacy profiles have independent styles and regions
+PASS 112 do not copy regions into unconfigured modern games
+PASS 113 left-aligned wrapped dialogue
+PASS 114 one screenshot for manual OCR and replacement
+PASS 115 independent centered blocks
+PASS 116 menu preserves real OCR rectangles
+PASS 117 hover anchor covers entire selected block
+PASS 118 budget retains substantial text
+PASS 119 preserve order with varied latency
+PASS 120 three parallel independent requests
+PASS 121 deduplicate repeated labels
+PASS 122 seed context
+PASS 123 one-time translation receives enabled context
+PASS 124 clear context affects manual requests
+Passed 124
+PASS worker protocol

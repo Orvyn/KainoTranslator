@@ -51,6 +51,13 @@ public sealed class BareKeyHook : IDisposable
     private readonly LowLevelKeyboardProc _proc; // kept as a field - must not be GC'd while the hook is installed
     private IntPtr _hookHandle = IntPtr.Zero;
     private readonly uint[] _triggerVkCodes;
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    private bool OtherHeld()
+    {
+        for (int i = 8; i < 255; i++)
+            if (Array.IndexOf(_triggerVkCodes, (uint)i) < 0 && (GetAsyncKeyState(i) & 0x8000) != 0) return true;
+        return false;
+    }
     private bool _armed;
     private bool _disqualified;
 
@@ -78,6 +85,7 @@ public sealed class BareKeyHook : IDisposable
         using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule!;
         _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(curModule.ModuleName!), 0);
+        if (_hookHandle == IntPtr.Zero) System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => System.Windows.MessageBox.Show("KainoTranslator · Input hook unavailable")));
     }
 
     public void Stop()
@@ -102,7 +110,7 @@ public sealed class BareKeyHook : IDisposable
             {
                 if (isTriggerKey)
                 {
-                    if (!_armed) { _armed = true; _disqualified = false; }
+                    if (!_armed) { _armed = true; _disqualified = OtherHeld(); }
                     // repeat-fire while held is ignored (auto-repeat), tap only fires on release
                 }
                 else if (_armed)

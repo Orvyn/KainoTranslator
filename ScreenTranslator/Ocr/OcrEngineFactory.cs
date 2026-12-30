@@ -7,8 +7,8 @@ public static class OcrEngineFactory
     public static IOcrEngine Create(AppSettings settings) => settings.OcrEngine switch
     {
         OcrEngineKind.WindowsOcr => new WindowsOcrEngine(),
-        OcrEngineKind.Tesseract => new TesseractOcrEngine(settings.TesseractDataPath),
-        OcrEngineKind.EasyOcr => new EasyOcrEngine(settings.EasyOcrPythonExePath, settings.EasyOcrWorkerScriptPath, settings.EasyOcrUseGpu),
+        OcrEngineKind.Tesseract => new TesseractOcrEngine(System.IO.Path.GetFullPath(settings.TesseractDataPath, AppContext.BaseDirectory)),
+        OcrEngineKind.EasyOcr => new EasyOcrEngine(settings.EasyOcrPythonExePath, System.IO.Path.GetFullPath(settings.EasyOcrWorkerScriptPath, AppContext.BaseDirectory), settings.EasyOcrUseGpu),
         _ => new WindowsOcrEngine()
     };
 }

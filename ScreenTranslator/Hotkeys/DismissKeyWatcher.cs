@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace ScreenTranslator.Hotkeys;
 
 /// <summary>
-/// Fires on every Space key press anywhere on screen, without ever swallowing it - whatever has
+/// Fires on each configured key press anywhere on screen, without ever swallowing it - whatever has
 /// focus (game, desktop, etc.) still receives it exactly as if this weren't running. Sibling to
 /// <see cref="LeftClickWatcher"/>: both are ways to dismiss a one-off/hover-translate overlay
 /// early, since that overlay has no close button (it's click-through) and would otherwise sit on
@@ -14,7 +14,7 @@ public sealed class DismissKeyWatcher : IDisposable
 {
     private const int WH_KEYBOARD_LL = 13;
     private const int WM_KEYDOWN = 0x0100;
-    private const uint VK_SPACE = 0x20;
+    private uint _virtualKey;
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
@@ -27,7 +27,7 @@ public sealed class DismissKeyWatcher : IDisposable
 
     private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
-    /// <summary>Raised on every Space key-down, anywhere on screen, while the watcher is started.</summary>
+    /// <summary>Raised on each configured key-down, anywhere on screen, while the watcher is started.</summary>
     public event Action? Pressed;
 
     private readonly LowLevelKeyboardProc _proc; // kept as a field - must not be GC'd while the hook is installed
@@ -38,12 +38,15 @@ public sealed class DismissKeyWatcher : IDisposable
         _proc = HookCallback;
     }
 
-    public void Start()
+    public void Start(System.Windows.Input.Key key)
     {
+        _virtualKey = (uint)System.Windows.Input.KeyInterop.VirtualKeyFromKey(key);
+        if (_virtualKey == 0) { Stop(); return; }
         if (_hookHandle != IntPtr.Zero) return;
         using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule!;
         _hookHandle = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(curModule.ModuleName!), 0);
+        if (_hookHandle == IntPtr.Zero) System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => System.Windows.MessageBox.Show("KainoTranslator · Input hook unavailable")));
     }
 
     public void Stop()
@@ -58,7 +61,7 @@ public sealed class DismissKeyWatcher : IDisposable
         if (nCode >= 0 && wParam.ToInt32() == WM_KEYDOWN)
         {
             var vk = (uint)Marshal.ReadInt32(lParam); // vkCode is the struct's first field
-            if (vk == VK_SPACE)
+            if (vk == _virtualKey)
                 Pressed?.Invoke();
         }
 

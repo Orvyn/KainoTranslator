@@ -63,6 +63,9 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter Property="Background" Value="{DynamicResource AccentDarkBrush}"/>
                         </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
+                        </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
@@ -74,12 +77,15 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border Background="Transparent" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Background" Value="{DynamicResource HoverBgBrush}"/>
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBgBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -96,6 +102,29 @@
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
         <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}"/>
         <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- ComboBox gets a real template (not just palette-colored properties): the stock WPF/Aero
@@ -263,18 +292,39 @@
          what's selected and where the rail ends, so nothing reads as a separate colored toolbar. ===== -->
     <Style TargetType="TabItem">
         <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="Margin" Value="0,2"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TabItem">
-                    <Border x:Name="Root" Width="44" Height="38" Background="Transparent"
+                    <Border x:Name="Root" Width="148" Height="40" CornerRadius="8" Background="Transparent"
                             ToolTip="{Binding RelativeSource={RelativeSource TemplatedParent}, Path=Header}">
-                        <TextBlock x:Name="Icon" Text="{TemplateBinding Tag}" FontSize="18"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource SidebarIconBrush}"/>
+                        <Grid>
+                            <Border x:Name="Indicator" Width="3" Height="18" CornerRadius="1.5"
+                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    Background="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
+                            <Path x:Name="Icon" Data="{TemplateBinding Tag}"
+                                  Width="18" Height="18" Stretch="Uniform"
+                                  Stroke="{DynamicResource SidebarIconBrush}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  HorizontalAlignment="Left" Margin="13,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="Caption" Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}" Foreground="{DynamicResource TextBrush}"
+                                       VerticalAlignment="Center" Margin="40,0,3,0" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=TabControl}}" Value="compact">
+                            <Setter TargetName="Root" Property="Width" Value="44"/>
+                            <Setter TargetName="Caption" Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBgBrush}"/>
+                            <Setter TargetName="Icon" Property="Stroke" Value="{DynamicResource TextBrush}"/>
+                        </Trigger>
                         <Trigger Property="IsSelected" Value="True">
-                            <Setter TargetName="Icon" Property="Foreground" Value="{DynamicResource TextBrush}"/>
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource HoverBgBrush}"/>
+                            <Setter TargetName="Indicator" Property="Visibility" Value="Visible"/>
+                            <Setter TargetName="Caption" Property="FontWeight" Value="SemiBold"/>
+                            <Setter TargetName="Icon" Property="Stroke" Value="{DynamicResource AccentBrush}"/>
                         </Trigger>
                         <Trigger Property="IsSelected" Value="False">
                             <Setter TargetName="Root" Property="Cursor" Value="Hand"/>
@@ -298,7 +348,7 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <Border Grid.Column="0" Background="Transparent" BorderBrush="{DynamicResource BorderBrush2}"
-                                BorderThickness="0,0,1,0" Padding="0,4,16,0" Margin="0,0,16,0"
+                                BorderThickness="0,0,1,0" Padding="0,4,9,0" Margin="0,0,10,0"
                                 VerticalAlignment="Top">
                             <StackPanel IsItemsHost="True"/>
                         </Border>
@@ -378,7 +428,7 @@
         </Setter>
     </Style>
 
-    <!-- ===== PasswordBox (API key fields) - same look as the TextBox above ===== -->
+    <!-- ===== PasswordBox (API key fields) - same rounded look as TextBox ===== -->
     <Style TargetType="PasswordBox">
         <Setter Property="Padding" Value="8,6"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush2}"/>
@@ -387,6 +437,29 @@
         <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
         <Setter Property="CaretBrush" Value="{DynamicResource TextBrush}"/>
         <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="PasswordBox">
+                    <Border x:Name="Bd"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="6"
+                            SnapsToDevicePixels="True">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                                      HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.5"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <!-- Eye button next to a masked key field: eye = "show", crossed-out eye (checked) = "hide" -->

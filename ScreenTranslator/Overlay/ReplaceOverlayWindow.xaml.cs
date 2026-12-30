@@ -54,26 +54,19 @@ public partial class ReplaceOverlayWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         var style = GetWindowLong(hwnd, GWL_EXSTYLE);
         SetWindowLong(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-        if (IsSupported) SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        CaptureExcluded = IsSupported && SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     }
 
     /// <summary>Draws the frame's blocks (replacing whatever was shown before). Does not dispose the frame.</summary>
-    public void Present(ReplacementFrame frame, OverlaySettings style)
+    public bool CaptureExcluded { get; private set; }
+    public bool Present(ReplacementFrame frame, OverlaySettings style)
     {
-        var imageRect = new Rectangle(System.Drawing.Point.Empty, frame.Image.Size);
-
-        var items = new List<(Rectangle Crop, int Pad, ReplacementBlock Block)>();
-        foreach (var block in frame.Blocks)
-        {
-            var pad = (int)Math.Clamp(block.LineHeight * 0.5, 6, 20);
-            var crop = Rectangle.Intersect(imageRect, Rectangle.Inflate(block.Bounds, pad, pad));
-            if (crop.Width < 2 || crop.Height < 2) continue;
-            items.Add((crop, pad, block));
-        }
+        if (frame.Layers.Count == 0) frame.Prepare(default);
+        var items = frame.Layers.Values.ToList();
         if (items.Count == 0)
         {
             Hide();
-            return;
+            return false;
         }
 
         var union = items.Select(i => i.Crop).Aggregate(Rectangle.Union);
@@ -92,11 +85,10 @@ public partial class ReplaceOverlayWindow : Window
         double sx = dpi.DpiScaleX, sy = dpi.DpiScaleY;
 
         Surface.Children.Clear();
-        foreach (var (crop, pad, block) in items)
+        foreach (var layer in items)
         {
-            var blurRadius = (int)Math.Clamp(block.LineHeight * 0.3, 3, 12);
-            var backdrop = TextEraser.Erase(frame.Image, crop, block.Bounds, blurRadius, Math.Max(2, pad - 2), out var textColor, out var backgroundColor);
-
+            var crop = layer.Crop;
+            var backdrop = layer.Backdrop;
             var image = new System.Windows.Controls.Image
             {
                 Source = backdrop,
@@ -108,24 +100,36 @@ public partial class ReplaceOverlayWindow : Window
             Canvas.SetTop(image, (crop.Y - union.Y) / sy);
             Surface.Children.Add(image);
 
-            Surface.Children.Add(CreateText(block, union, sx, sy, textColor, backgroundColor, style));
+        }
+        foreach (var (block, layer) in frame.Layers)
+        {
+            var label = CreateText(block, union, sx, sy, layer.Foreground, style);
+            if (label.DesiredSize.Height > block.Bounds.Height / sy * 1.08)
+            {
+                var wider = Rectangle.Intersect(union, Rectangle.Inflate(block.Bounds, Math.Max(12, block.Bounds.Width / 2), 0));
+                if (frame.Blocks.Any(x => x != block && x.Bounds.IntersectsWith(wider))) { Hide(); return false; }
+                label = CreateText(block with { Bounds = wider }, union, sx, sy, layer.Foreground, style);
+                if (label.DesiredSize.Height > block.Bounds.Height / sy * 1.08) { Hide(); return false; }
+            }
+            Surface.Children.Add(label);
+        }
+        return true;
+    }
+
+    private static Color ParseColorOrFallback(string? value, Color fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        try
+        {
+            return (Color)ColorConverter.ConvertFromString(value);
+        }
+        catch
+        {
+            return fallback;
         }
     }
 
-    /// <summary>Gold on dark backgrounds, dark amber on light ones - the usual colour for a name in a
-    /// game's dialogue. Falls back to the plain text colour if the accent wouldn't read on this
-    /// particular background.</summary>
-    private static Color SpeakerColor(Color textColor, Color background)
-    {
-        var accent = Luma(background) > 0.5 ? Color.FromRgb(0x9A, 0x62, 0x00) : Color.FromRgb(0xFF, 0xD1, 0x66);
-        var lighter = Math.Max(Luma(accent), Luma(background));
-        var darker = Math.Min(Luma(accent), Luma(background));
-        return (lighter + 0.05) / (darker + 0.05) >= 3 ? accent : textColor;
-    }
-
-    private static double Luma(Color c) => (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
-
-    private static TextBlock CreateText(ReplacementBlock block, Rectangle union, double sx, double sy, Color textColor, Color backgroundColor, OverlaySettings style)
+    private static TextBlock CreateText(ReplacementBlock block, Rectangle union, double sx, double sy, Color textColor, OverlaySettings style)
     {
         const int sidePadding = 4; // pixels - a translation is usually a little wider than the original
         var widthDip = (block.Bounds.Width + sidePadding * 2) / sx;
@@ -148,38 +152,64 @@ public partial class ReplaceOverlayWindow : Window
             textBlock.Inlines.Add(new Run(speaker)
             {
                 FontWeight = FontWeights.Bold,
-                Foreground = new SolidColorBrush(SpeakerColor(textColor, backgroundColor))
+                Foreground = new SolidColorBrush(ParseColorOrFallback(style.SpeakerColor, Color.FromRgb(0xFF, 0xD1, 0x66)))
             });
             textBlock.Inlines.Add(new LineBreak());
         }
         textBlock.Inlines.Add(new Run(block.Text));
 
-        // Start at the size of the original text and shrink until the translation fits in the
-        // space the original took up.
-        const double minSize = 9;
-        var size = Math.Clamp(block.LineHeight / sy * 0.85, minSize, 72);
-        for (var attempt = 0; attempt < 30; attempt++)
+        // Fit the translated text into the original block's height using binary search instead of
+        // up to 30 linear Measure passes.
+        double minSize = Math.Clamp(style.MinReplaceFont, 8, 36);
+        var maxSize = Math.Clamp(block.LineHeight / sy * 0.85, minSize, 72);
+        var maxHeight = heightDip * 1.08;
+        var measureConstraint = new System.Windows.Size(widthDip, double.PositiveInfinity);
+
+        textBlock.FontSize = maxSize;
+        textBlock.Measure(measureConstraint);
+        if (textBlock.DesiredSize.Height > maxHeight && maxSize > minSize)
         {
-            textBlock.FontSize = size;
-            textBlock.Measure(new System.Windows.Size(widthDip, double.PositiveInfinity));
-            if (textBlock.DesiredSize.Height <= heightDip * 1.08 || size <= minSize) break;
-            size = Math.Max(minSize, size * 0.93);
+            var lo = minSize;
+            var hi = maxSize;
+            var best = minSize;
+            for (var i = 0; i < 7; i++)
+            {
+                var mid = (lo + hi) * 0.5;
+                textBlock.FontSize = mid;
+                textBlock.Measure(measureConstraint);
+                if (textBlock.DesiredSize.Height <= maxHeight)
+                {
+                    best = mid;
+                    lo = mid;
+                }
+                else
+                {
+                    hi = mid;
+                }
+            }
+            textBlock.FontSize = best;
+            textBlock.Measure(measureConstraint);
         }
 
+        var outlineColor = ParseColorOrFallback(style.OutlineColor, Colors.Black);
         switch (style.OutlineMode)
         {
             case TextOutlineMode.Outline:
                 textBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
-                    BlurRadius = 3, ShadowDepth = 0, Opacity = 1,
-                    Color = (Color)ColorConverter.ConvertFromString(style.OutlineColor)
+                    BlurRadius = 3,
+                    ShadowDepth = 0,
+                    Opacity = 1,
+                    Color = outlineColor
                 };
                 break;
             case TextOutlineMode.Shadow:
                 textBlock.Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
-                    BlurRadius = 4, ShadowDepth = 2, Opacity = 0.85,
-                    Color = (Color)ColorConverter.ConvertFromString(style.OutlineColor)
+                    BlurRadius = 4,
+                    ShadowDepth = 2,
+                    Opacity = 0.85,
+                    Color = outlineColor
                 };
                 break;
         }

@@ -11,8 +11,12 @@ namespace ScreenTranslator.Models;
 
 public sealed class CaptureRegionSettings
 {
+    internal CaptureRegionSettings Copy() => (CaptureRegionSettings)MemberwiseClone();
     // Stored in *virtual-screen physical pixels* (DPI-independent), so it stays correct
     // no matter which monitor/scale factor the region was picked on.
+    public bool Relative { get; set; }
+    public int BaseWidth { get; set; }
+    public int BaseHeight { get; set; }
     public int X { get; set; }
     public int Y { get; set; }
     public int Width { get; set; } = 800;
@@ -47,10 +51,20 @@ public enum OverlayDisplayMode
 
 public sealed class OverlaySettings
 {
+    internal OverlaySettings Copy() => (OverlaySettings)MemberwiseClone();
     public OverlayDisplayMode DisplayMode { get; set; } = OverlayDisplayMode.Panel;
 
+    public double MinReplaceFont { get; set; } = 12;
     public double FontSize { get; set; } = 26;
     public string FontFamily { get; set; } = "Segoe UI";
+    public const string DefaultSpeakerColor = "#FFD166";
+    private string _speakerColor = DefaultSpeakerColor;
+    public string SpeakerColor
+    {
+        get => _speakerColor;
+        // RC6/RC7 stored an empty string for automatic color selection.
+        set => _speakerColor = string.IsNullOrWhiteSpace(value) ? DefaultSpeakerColor : value.Trim();
+    }
     public string TextColor { get; set; } = "#FFFFFF";        // plain RGB, always fully opaque
     public string OutlineColor { get; set; } = "#000000";     // used for both Outline and Shadow modes
     public TextOutlineMode OutlineMode { get; set; } = TextOutlineMode.None;
@@ -105,10 +119,17 @@ public sealed class HoverTranslateSettings
     // a default nobody chose.
     public string TriggerKey { get; set; } = "";
     public HoverTranslateMode Mode { get; set; } = HoverTranslateMode.Immediate;
-    // Minimum height of the band captured around the cursor - on larger screens it grows to a
-    // fifth (a third with Windows OCR) of the monitor height. Its width is always the full
-    // monitor width; the text block under the cursor is then found inside it - see
-    // App.HoverTranslate. (An old BoxWidth field in settings.json is just ignored.)
+    // Manual dimensions only define the proposed rectangle for engines without line bounds.
+    public System.Drawing.Rectangle CaptureArea(System.Drawing.Rectangle monitor, System.Drawing.Point cursor, bool automatic)
+    {
+        if (monitor.Width <= 0 || monitor.Height <= 0) return System.Drawing.Rectangle.Empty;
+        int w = automatic ? monitor.Width : Math.Clamp(BoxWidth, 1, monitor.Width);
+        int h = automatic ? Math.Min(monitor.Height, Math.Max(140, monitor.Height / 3))
+                          : Math.Clamp(BoxHeight, 1, monitor.Height);
+        return new(Math.Clamp(cursor.X - w / 2, monitor.Left, monitor.Right - w),
+                   Math.Clamp(cursor.Y - h / 2, monitor.Top, monitor.Bottom - h), w, h);
+    }
+    public int BoxWidth { get; set; } = 520;
     public int BoxHeight { get; set; } = 140;
 }
 
@@ -116,6 +137,7 @@ public sealed class HotkeySettings
 {
     public HotkeyBinding SelectRegion { get; set; } = new("Ctrl+Shift+A");
     public HotkeyBinding ToggleTranslation { get; set; } = new("Ctrl+Shift+S");
+    public HotkeyBinding History { get; set; } = new();
     public HotkeyBinding OpenSettings { get; set; } = new("Ctrl+Shift+O");
     // One-off: pick any area once, translate it once, without touching the main capture area
     // or the continuous translation loop.
@@ -215,35 +237,138 @@ public sealed class AppSettings
         ?.Entries ?? new List<GlossaryEntry>();
 
     [JsonIgnore]
-    public static string SettingsPath => Path.Combine(
+    internal static string? TestPath { get; set; }
+    public static string SettingsPath => TestPath ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "KainoTranslator", "settings.json");
 
+    [JsonIgnore] public GlossaryProfile Profile => GlossaryProfiles.FirstOrDefault(x => x.Id == ActiveGlossaryProfileId) ?? GlossaryProfiles.First();
+    public string DismissKey { get; set; } = "Space";
+    public string OriginalKey { get; set; } = "F8";
+    public int RefreshMs { get; set; } = 1800;
+    public Dictionary<string, EndpointProfile> Providers { get; set; } = new();
+    public string? ProtectedCredentials { get; set; }
+    public static bool MigrationPending { get; private set; }
+    public static string? Warning { get; private set; }
+    public static event Action<string>? WriteFailed;
+    private static bool _locked;
+    private const System.Security.Cryptography.DataProtectionScope Scope = System.Security.Cryptography.DataProtectionScope.CurrentUser;
+
+    private void Normalize()
+    {
+        Region ??= new(); Ai ??= new(); ApiKeys ??= new(); Overlay ??= new();
+        Region.HasRegion &= Region.Width > 0 && Region.Height > 0;
+        if (!Enum.IsDefined(Overlay.Position)) Overlay.Position = OverlayPosition.FixedTopCenterOfScreen;
+        Overlay.FontFamily ??= "Segoe UI";
+        Overlay.AutoHideSeconds = Math.Clamp(Overlay.AutoHideSeconds, 1, 120);
+        TesseractDataPath = string.IsNullOrWhiteSpace(TesseractDataPath) ? @"./tessdata" : TesseractDataPath;
+        EasyOcrWorkerScriptPath = string.IsNullOrWhiteSpace(EasyOcrWorkerScriptPath) ? "./Python/easyocr_worker.py" : EasyOcrWorkerScriptPath;
+        if (OcrEngine == OcrEngineKind.Tesseract) _ = Path.GetFullPath(TesseractDataPath, AppContext.BaseDirectory);
+        if (OcrEngine == OcrEngineKind.EasyOcr) _ = Path.GetFullPath(EasyOcrWorkerScriptPath, AppContext.BaseDirectory);
+        HoverTranslate ??= new(); HoverTranslate.TriggerKey ??= "";
+        Hotkeys ??= new(); Hotkeys.SelectRegion ??= new(); Hotkeys.ToggleTranslation ??= new();
+        Hotkeys.History ??= new(); DismissKey ??= "Space"; OriginalKey ??= "F8";
+        Hotkeys.OpenSettings ??= new(); Hotkeys.OneTimeTranslate ??= new(); Hotkeys.Retranslate ??= new();
+        ProxyList ??= new(); Providers ??= new(); GlossaryProfiles ??= new(); Glossary ??= new();
+        GlossaryProfiles.RemoveAll(p => p is null);
+        MigrateLegacyGlossary(); EnsureGlossaryProfile(); MigrateHoverCombo();
+        foreach (var p in GlossaryProfiles)
+        {
+            p.Name ??= ""; p.Game ??= new(); p.Game.Extras ??= new(); p.Game.Corrections ??= new();
+            p.Game.Extras.RemoveAll(x => x is null);
+            p.Entries ??= new(); p.Entries.RemoveAll(e => e == null || string.IsNullOrWhiteSpace(e.SourceTerm));
+            foreach (var e in p.Entries) { e.TargetTerm ??= ""; e.Notes ??= ""; }
+        }
+        var ids = new HashSet<string>();
+        foreach (var p in GlossaryProfiles)
+        {
+            if (string.IsNullOrWhiteSpace(p.Id) || !ids.Add(p.Id)) { p.Id = Guid.NewGuid().ToString("N"); ids.Add(p.Id); }
+            p.Game.ProcessName ??= "";
+            p.Game.Context ??= "";
+            p.Game.Corrections = p.Game.Corrections.Where(x => !string.IsNullOrWhiteSpace(x.Value)).ToDictionary(x => x.Key, x => x.Value);
+            p.Game.Extras = p.Game.Extras.Take(7).ToList();
+            p.Game.BlockLimit = Math.Clamp(p.Game.BlockLimit, 1, 100);
+        }
+        EnsureGlossaryProfile();
+        foreach (var style in GlossaryProfiles.Select(p => p.Game.Style).Append(Overlay).OfType<OverlaySettings>())
+        {
+            if (!Enum.IsDefined(style.Position)) style.Position = OverlayPosition.FixedTopCenterOfScreen;
+            style.FontSize = Math.Clamp(style.FontSize, 8, 96);
+            style.MinReplaceFont = Math.Clamp(style.MinReplaceFont, 8, 36);
+            style.MaxWidth = Math.Clamp(style.MaxWidth, 150, 32768);
+            style.AutoHideSeconds = Math.Clamp(style.AutoHideSeconds, 1, 120);
+            style.BackgroundTransparencyPercent = Math.Clamp(style.BackgroundTransparencyPercent, 0, 100);
+            style.FontFamily ??= "Segoe UI"; style.TextColor ??= "#FFFFFF"; style.BackgroundColorRgb ??= "#000000";
+        }
+        PollingIntervalMs = Math.Clamp(PollingIntervalMs, 100, 5000);
+        RefreshMs = Math.Clamp(RefreshMs, 300, 10000);
+        if (!Enum.IsDefined(Translator) || !Enum.IsDefined(OcrEngine) ||
+            LanguageCatalog.TryByKey(SourceLanguageKey) == null || LanguageCatalog.TryByKey(TargetLanguageKey) == null)
+            throw new InvalidDataException("Проверьте языки и движок.");
+    }
+    private static AppSettings Read(string path)
+    {
+        var json = File.ReadAllText(path);
+        var s = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? throw new InvalidDataException();
+        if (s.ProtectedCredentials is { Length: > 0 } encrypted)
+        {
+            var bytes = System.Security.Cryptography.ProtectedData.Unprotect(Convert.FromBase64String(encrypted), null, Scope);
+            var bundle = JsonSerializer.Deserialize<Credentials>(bytes, JsonOptions) ?? throw new InvalidDataException();
+            s.ApiKeys = bundle.Keys; s.ProxyList = bundle.Proxies; s.Providers = bundle.Providers;
+            s.ProtectedCredentials = null;
+        }
+        s.Normalize();
+        // 2.0 switched only the dictionary. Each imported dictionary needs its own
+        // snapshot of the shared region, language pair, context and visual settings.
+        using var document = JsonDocument.Parse(json);
+        if (document.RootElement.TryGetProperty(nameof(GlossaryProfiles), out var profiles) &&
+            profiles.ValueKind == JsonValueKind.Array && profiles.GetArrayLength() > 0 &&
+            profiles.EnumerateArray().All(p => p.ValueKind == JsonValueKind.Object &&
+                !p.TryGetProperty(nameof(GlossaryProfile.Game), out _)))
+        {
+            foreach (var profile in s.GlossaryProfiles)
+                profile.Game.Store(s);
+        }
+        return s;
+    }
+    private record Credentials(ApiKeySettings Keys, List<string> Proxies, Dictionary<string, EndpointProfile> Providers);
+
     public static AppSettings Load()
     {
-        AppSettings settings;
-        try
+        _locked = false; Warning = null; MigrationPending = false;
+        if (File.Exists(SettingsPath) || File.Exists(SettingsPath + ".bak"))
         {
-            if (File.Exists(SettingsPath))
+            try
             {
-                var json = File.ReadAllText(SettingsPath);
-                settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions) ?? new AppSettings();
+                var result = Read(SettingsPath);
+                using var doc = JsonDocument.Parse(File.ReadAllText(SettingsPath));
+                MigrationPending = !doc.RootElement.TryGetProperty(nameof(ProtectedCredentials), out var field) || field.ValueKind != JsonValueKind.String;
+                return result;
             }
-            else
+            catch
             {
-                settings = new AppSettings();
+                _locked = true;
+                Warning = "Не удалось прочитать настройки. Запись отключена, исходный файл сохранен. Проверьте settings.json и резервную копию .bak.";
+                try
+                {
+                    var backup = Read(SettingsPath + ".bak");
+                    string tmp = SettingsPath + ".restore-" + Guid.NewGuid().ToString("N");
+                    try
+                    {
+                        File.Copy(SettingsPath + ".bak", tmp);
+                        if (File.Exists(SettingsPath)) File.Replace(tmp, SettingsPath, SettingsPath + ".bad-" + Guid.NewGuid().ToString("N"));
+                        else File.Move(tmp, SettingsPath);
+                    }
+                    finally { try { File.Delete(tmp); } catch { } }
+                    Warning = "Настройки восстановлены из резервной копии.";
+                    MigrationPending = true;
+                    _locked = false;
+                    return backup;
+                }
+                catch { }
             }
         }
-        catch
-        {
-            // Fall back to defaults if the file is corrupt/from an incompatible version.
-            settings = new AppSettings();
-        }
-
-        settings.MigrateLegacyGlossary();
-        settings.EnsureGlossaryProfile();
-        settings.MigrateHoverCombo();
-        return settings;
+        var fresh = new AppSettings(); fresh.Normalize(); return fresh;
     }
 
     /// <summary>One-time upgrade path: settings.json files saved before glossary profiles existed
@@ -290,12 +415,32 @@ public sealed class AppSettings
         return clone;
     }
 
-    public void Save()
+    public bool Save()
     {
-        var dir = Path.GetDirectoryName(SettingsPath)!;
-        Directory.CreateDirectory(dir);
-        var json = JsonSerializer.Serialize(this, JsonOptions);
-        File.WriteAllText(SettingsPath, json);
+        var tmp = SettingsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            if (_locked) throw new InvalidOperationException(Warning);
+            Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+            var disk = Clone();
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new Credentials(ApiKeys, ProxyList, Providers), JsonOptions);
+            disk.ProtectedCredentials = Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(bytes, null, Scope));
+            disk.ApiKeys = new ApiKeySettings(); disk.Providers = new(); disk.ProxyList = new();
+            File.WriteAllText(tmp, JsonSerializer.Serialize(disk, JsonOptions));
+            var check = Read(tmp);
+            if (!bytes.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(new Credentials(check.ApiKeys, check.ProxyList, check.Providers), JsonOptions)))
+                throw new InvalidDataException("Ошибка проверки сохранения.");
+            if (File.Exists(SettingsPath) && File.ReadAllText(SettingsPath).Contains("\"ProtectedCredentials\": \""))
+                File.Replace(tmp, SettingsPath, SettingsPath + ".bak");
+            else
+            {
+                File.Move(tmp, SettingsPath, true);
+                File.Copy(SettingsPath, SettingsPath + ".bak", true);
+            }
+            return true;
+        }
+        catch (Exception ex) { WriteFailed?.Invoke(ex.Message); return false; }
+        finally { try { File.Delete(tmp); } catch { } }
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()

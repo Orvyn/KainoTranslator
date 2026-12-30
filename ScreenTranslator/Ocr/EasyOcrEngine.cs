@@ -56,12 +56,15 @@ public sealed class EasyOcrEngine : IOcrEngine
             UseShellExecute = false,
             CreateNoWindow = true,
             StandardOutputEncoding = Encoding.UTF8,
-            StandardInputEncoding = Encoding.UTF8,
+            StandardInputEncoding = new UTF8Encoding(false),
         };
 
         try
         {
-            _worker = Process.Start(psi);
+            psi.Environment["PYTHONIOENCODING"] = "utf-8";
+            _worker = Process.Start(psi) ?? throw new InvalidOperationException();
+            _worker.ErrorDataReceived += (_, _) => { };
+            _worker.BeginErrorReadLine();
         }
         catch (Exception ex)
         {
@@ -85,20 +88,23 @@ public sealed class EasyOcrEngine : IOcrEngine
         await _lock.WaitAsync(ct);
         try
         {
-            await EnsureWorkerAsync(info.EasyOcrCode, ct);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromMinutes(3));
+            await EnsureWorkerAsync(info.EasyOcrCode, timeout.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(45));
 
             var tempFile = Path.Combine(Path.GetTempPath(), $"st_easyocr_{Guid.NewGuid():N}.png");
-            bitmap.Save(tempFile, ImageFormat.Png);
-
             try
             {
+                bitmap.Save(tempFile, ImageFormat.Png);
                 await _worker!.StandardInput.WriteLineAsync(tempFile);
                 await _worker.StandardInput.FlushAsync();
 
-                var resultLine = await _worker.StandardOutput.ReadLineAsync(ct);
+                var resultLine = await _worker.StandardOutput.ReadLineAsync(timeout.Token);
                 if (resultLine == null) throw new InvalidOperationException("EasyOCR worker closed unexpectedly.");
 
                 using var doc = JsonDocument.Parse(resultLine);
+                if (doc.RootElement.TryGetProperty("error", out _)) throw new InvalidOperationException("EasyOCR — ошибка модели. Проверьте язык, путь и GPU.");
                 var sb = new StringBuilder();
                 foreach (var line in doc.RootElement.GetProperty("lines").EnumerateArray())
                 {
@@ -112,24 +118,22 @@ public sealed class EasyOcrEngine : IOcrEngine
                 try { File.Delete(tempFile); } catch { /* best effort */ }
             }
         }
-        finally
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _lock.Release();
+            Reset(); throw new TimeoutException("EasyOCR timeout");
         }
+        catch { Reset(); throw; }
+        finally { _lock.Release(); }
     }
-
-    public ValueTask DisposeAsync()
+    private void Reset()
     {
-        try
-        {
-            if (_worker is { HasExited: false })
-            {
-                _worker.StandardInput.WriteLine("EXIT");
-                _worker.WaitForExit(2000);
-                if (!_worker.HasExited) _worker.Kill();
-            }
-        }
-        catch { /* best effort cleanup */ }
-        return ValueTask.CompletedTask;
+        var p = _worker; _worker = null;
+        if (p == null) return;
+        try { if (!p.HasExited) p.Kill(true); } catch { } finally { p.Dispose(); }
+    }
+    public async ValueTask DisposeAsync()
+    {
+        await _lock.WaitAsync();
+        try { Reset(); } finally { _lock.Release(); }
     }
 }

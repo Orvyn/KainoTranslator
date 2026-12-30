@@ -66,11 +66,7 @@ public sealed class PapagoTranslator : ITranslator
 
         using var response = await client.SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(
-                $"Papago error {(int)response.StatusCode}: {body}. " +
-                "Note Papago only supports translation pairs routed through Korean/English/Japanese/Chinese - " +
-                "check https://api.ncloud-docs.com/docs/en/ai-naver-papagonmt for the current supported pairs.");
+        if (!response.IsSuccessStatusCode) throw Policy.Error(Name, response);
 
         using var doc = JsonDocument.Parse(body);
         return doc.RootElement.GetProperty("message").GetProperty("result").GetProperty("translatedText").GetString() ?? "";

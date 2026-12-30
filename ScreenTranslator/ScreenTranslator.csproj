@@ -6,6 +6,7 @@
     <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>ScreenTranslator</RootNamespace>
+    <Version>3.0.0</Version>
     <AssemblyName>KainoTranslator</AssemblyName>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -17,6 +18,7 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <LangVersion>latest</LangVersion>
     <NoWarn>WFAC010</NoWarn>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
 
   <Target Name="RemoveConflictingImplicitUsings" BeforeTargets="CoreCompile">
@@ -33,8 +35,14 @@
     </ItemGroup>
   </Target>
 
+  <Target Name="RemoveUnusedX86NativeAssets" AfterTargets="Build" Condition="'$(Platform)' == 'x64' or '$(RuntimeIdentifier)' == 'win-x64'">
+    <!-- The Tesseract NuGet package copies both x64 and x86 native DLLs (~5.7 MB of unused 32-bit DLLs). -->
+    <RemoveDir Directories="$(OutDir)x86" Condition="Exists('$(OutDir)x86')" />
+  </Target>
+
   <ItemGroup>
     <!-- Tesseract OCR engine (optional/legacy engine choice) -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="Tesseract" Version="5.2.0" />
     <!-- Tesseract's core package dropped System.Drawing (Bitmap) interop for non-.NET-Framework
          targets; this companion package adds PixConverter.ToPix(Bitmap) back for .NET 8. -->
@@ -49,4 +57,7 @@
     </None>
   </ItemGroup>
 
+  <Target Name="RemoveX86Publish" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == 'win-x64'">
+    <Delete Files="$(PublishDir)x86/tesseract50.dll;$(PublishDir)x86/leptonica-1.82.0.dll" />
+  </Target>
 </Project>

@@ -11,6 +11,7 @@ public partial class SecretTextBox : System.Windows.Controls.UserControl
         nameof(Text), typeof(string), typeof(SecretTextBox),
         new PropertyMetadata(string.Empty, OnTextChanged));
 
+    public event Action? ValueChanged;
     private bool _syncing;
 
     public SecretTextBox()
@@ -36,6 +37,7 @@ public partial class SecretTextBox : System.Windows.Controls.UserControl
             if (box.Plain.Text != text) box.Plain.Text = text;
         }
         finally { box._syncing = false; }
+        box.ValueChanged?.Invoke();
     }
 
     private void OnMaskedChanged(object sender, RoutedEventArgs e)

@@ -25,24 +25,32 @@ public partial class RegionSelectorWindow : Window
 
     public Rectangle? SelectedRegion { get; private set; }
 
+    private readonly Rectangle? _previousRegion;
     private Point _start;
     private bool _dragging;
 
     // Virtual screen bounds in physical pixels (System.Windows.Forms gives us physical pixels here).
     private readonly System.Drawing.Rectangle _virtualScreen = System.Windows.Forms.SystemInformation.VirtualScreen;
 
-    public RegionSelectorWindow()
+    public RegionSelectorWindow(Rectangle? previousRegion = null, string? service = null)
     {
+        _previousRegion = previousRegion;
         InitializeComponent();
         HintText.Text = Loc.S("Region.Hint");
+        if (service != null && previousRegion.HasValue)
+        {
+            HintText.Text = service + (Loc.Current == AppLanguage.English
+                ? " · Enter to translate the outlined area, drag to change, Esc to cancel"
+                : " · Enter — перевести текст в рамке, мышь — изменить область, Esc — отменить");
+            KeyDown += (_, e) =>
+            {
+                if (e.Key != Key.Enter || _dragging) return;
+                e.Handled = true;
+                SelectedRegion = previousRegion;
+                Close();
+            };
+        }
 
-        // Position/size the window in WPF (DIP) units. Because different monitors can have
-        // different DPI, we can't just divide by a single scale factor - so instead we place
-        // this window using the primitive Win32 SetWindowPos-equivalent WPF exposes via
-        // WindowStartupLocation=Manual + Left/Top/Width/Height set in the Loaded handler using
-        // the *primary monitor's* WPF->device scale as an approximation, then rely on
-        // PerMonitorV2 + WPF's automatic per-monitor DPI handling to keep the canvas itself
-        // pixel-accurate through the ScreenToPhysical conversion in OnMouseUp.
         Loaded += (_, _) =>
         {
             var src = PresentationSource.FromVisual(this);
@@ -54,14 +62,29 @@ public partial class RegionSelectorWindow : Window
             Width = size.X;
             Height = size.Y;
 
-            // Some games with mouse-look (FPS/3D camera control) confine the cursor to the
-            // window (or its center) via ClipCursor and hide it via ShowCursor - if that's still
-            // in effect when this selector appears, the cursor can look "stuck" in the middle of
-            // the screen. Release both so the cursor is free and visible for the selection.
+            // Cover full canvas with subtle dim mask before dragging starts.
+            Canvas.SetLeft(DimTop, 0);
+            Canvas.SetTop(DimTop, 0);
+            DimTop.Width = size.X;
+            DimTop.Height = size.Y;
+
+            // Show previous capture region as a dashed reference outline if available.
+            if (_previousRegion is { Width: > 0, Height: > 0 } prev)
+            {
+                var prevOrigin = m.Transform(new Point(prev.X - _virtualScreen.Left, prev.Y - _virtualScreen.Top));
+                var prevSize = m.Transform(new Point(prev.Width, prev.Height));
+                Canvas.SetLeft(PreviousRegionRect, prevOrigin.X);
+                Canvas.SetTop(PreviousRegionRect, prevOrigin.Y);
+                PreviousRegionRect.Width = Math.Max(1, prevSize.X);
+                PreviousRegionRect.Height = Math.Max(1, prevSize.Y);
+                PreviousRegionRect.Visibility = Visibility.Visible;
+            }
+
             try
             {
                 ClipCursor(IntPtr.Zero);
                 ShowCursor(true);
+                Closed += (_, _) => ShowCursor(false);
             }
             catch { /* best effort - never worth failing region selection over */ }
         };
@@ -78,6 +101,10 @@ public partial class RegionSelectorWindow : Window
         _dragging = true;
         HintText.Visibility = Visibility.Collapsed;
         SelectionRect.Visibility = Visibility.Visible;
+        SizeBadge.Visibility = Visibility.Visible;
+        DimBottom.Visibility = Visibility.Visible;
+        DimLeft.Visibility = Visibility.Visible;
+        DimRight.Visibility = Visibility.Visible;
         CaptureMouse();
     }
 
@@ -89,10 +116,52 @@ public partial class RegionSelectorWindow : Window
         var y = Math.Min(_start.Y, p.Y);
         var w = Math.Abs(p.X - _start.X);
         var h = Math.Abs(p.Y - _start.Y);
+
         Canvas.SetLeft(SelectionRect, x);
         Canvas.SetTop(SelectionRect, y);
         SelectionRect.Width = w;
         SelectionRect.Height = h;
+
+        UpdateCutoutMask(x, y, w, h);
+        UpdateSizeBadge(x, y, w, h);
+    }
+
+    private void UpdateCutoutMask(double x, double y, double w, double h)
+    {
+        var canvasW = Math.Max(0, ActualWidth);
+        var canvasH = Math.Max(0, ActualHeight);
+
+        Canvas.SetLeft(DimTop, 0);
+        Canvas.SetTop(DimTop, 0);
+        DimTop.Width = canvasW;
+        DimTop.Height = Math.Max(0, y);
+
+        Canvas.SetLeft(DimBottom, 0);
+        Canvas.SetTop(DimBottom, y + h);
+        DimBottom.Width = canvasW;
+        DimBottom.Height = Math.Max(0, canvasH - (y + h));
+
+        Canvas.SetLeft(DimLeft, 0);
+        Canvas.SetTop(DimLeft, y);
+        DimLeft.Width = Math.Max(0, x);
+        DimLeft.Height = Math.Max(0, h);
+
+        Canvas.SetLeft(DimRight, x + w);
+        Canvas.SetTop(DimRight, y);
+        DimRight.Width = Math.Max(0, canvasW - (x + w));
+        DimRight.Height = Math.Max(0, h);
+    }
+
+    private void UpdateSizeBadge(double x, double y, double w, double h)
+    {
+        var src = PresentationSource.FromVisual(this);
+        var m = src?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+        var devSize = m.Transform(new Point(w, h));
+        SizeBadgeText.Text = $"{(int)Math.Round(devSize.X)} × {(int)Math.Round(devSize.Y)}";
+
+        var badgeY = y >= 28 ? y - 26 : y + h + 6;
+        Canvas.SetLeft(SizeBadge, x);
+        Canvas.SetTop(SizeBadge, Math.Max(4, badgeY));
     }
 
     private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -109,9 +178,6 @@ public partial class RegionSelectorWindow : Window
 
         if (w < 5 || h < 5) { SelectedRegion = null; Close(); return; }
 
-        // Convert this window's DIP-space rectangle back to physical pixels using the
-        // per-monitor transform active for this window, then offset by the virtual screen
-        // origin (which itself is already in physical pixels).
         var src = PresentationSource.FromVisual(this);
         var m = src?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
         var topLeftDevice = m.Transform(new Point(x, y));

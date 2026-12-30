@@ -58,8 +58,7 @@ public sealed class YandexTranslator : ITranslator
 
         using var response = await client.SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"Yandex Translate error {(int)response.StatusCode}: {body}");
+        if (!response.IsSuccessStatusCode) throw Policy.Error(Name, response);
 
         using var doc = JsonDocument.Parse(body);
         var translations = doc.RootElement.GetProperty("translations");

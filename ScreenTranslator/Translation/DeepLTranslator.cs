@@ -68,8 +68,7 @@ public sealed class DeepLTranslator : ITranslator
         using var response = await client.SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
 
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"DeepL error {(int)response.StatusCode}: {body}");
+        if (!response.IsSuccessStatusCode) throw Policy.Error(Name, response);
 
         var result = JsonSerializer.Deserialize<DeepLResponse>(body, JsonOpts);
         return result?.Translations?.Count > 0 ? result.Translations[0].Text : "";

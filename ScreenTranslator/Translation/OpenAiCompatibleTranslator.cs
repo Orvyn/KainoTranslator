@@ -71,7 +71,7 @@ public sealed class OpenAiCompatibleTranslator : IContextualTranslator
             temperature = 0.2,
         });
 
-        var url = _baseUrl.TrimEnd('/') + "/chat/completions";
+        var url = Policy.Endpoint(_baseUrl) + "/chat/completions";
         using var request = new HttpRequestMessage(HttpMethod.Post, url)
         {
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json"),
@@ -93,8 +93,7 @@ public sealed class OpenAiCompatibleTranslator : IContextualTranslator
         }
         using var responseScope = response;
         var body = await response.Content.ReadAsStringAsync(ct);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"OpenAI-совместимый провайдер вернул ошибку {(int)response.StatusCode}: {body}");
+        if (!response.IsSuccessStatusCode) throw Policy.Error(Name, response);
 
         using var doc = JsonDocument.Parse(body);
         var choices = doc.RootElement.GetProperty("choices");
@@ -124,7 +123,7 @@ public sealed class OpenAiCompatibleTranslator : IContextualTranslator
         if (text.Contains('\n'))
             sb.Append(" Keep the same line breaks as in the original.");
 
-        var haystack = text + "\n" + string.Join("\n", context.PreviousLines);
+        var haystack = context.GameContext + "\n" + text + "\n" + string.Join("\n", context.PreviousLines);
         var terms = context.Glossary
             .Where(e => !string.IsNullOrWhiteSpace(e.SourceTerm) &&
                         haystack.IndexOf(e.SourceTerm.Trim(), StringComparison.OrdinalIgnoreCase) >= 0)
@@ -134,7 +133,7 @@ public sealed class OpenAiCompatibleTranslator : IContextualTranslator
             sb.Append("\nGlossary - follow it strictly. Whenever the left term appears, in any form, use the right side, inflected naturally for the target language. \"(keep)\" means leave the term exactly as written:");
             foreach (var e in terms)
                 sb.Append("\n- ").Append(e.SourceTerm.Trim()).Append(" => ")
-                  .Append(string.IsNullOrWhiteSpace(e.TargetTerm) ? "(keep)" : e.TargetTerm.Trim());
+                  .Append(string.IsNullOrWhiteSpace(e.TargetTerm) ? "(keep)" : e.TargetTerm.Trim()).Append(" ").Append(e.Notes);
         }
 
         if (context.PreviousLines.Count > 0)

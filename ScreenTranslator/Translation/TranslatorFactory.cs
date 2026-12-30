@@ -4,9 +4,13 @@ namespace ScreenTranslator.Translation;
 
 public static class TranslatorFactory
 {
-    public static ITranslator Create(AppSettings settings)
+    public static ITranslator Create(AppSettings settings) => Create(settings, out _);
+
+    public static ITranslator Create(AppSettings settings, out ProxyManager proxies)
     {
-        var proxies = new ProxyManager(settings.ProxyList, settings.RotateProxyPerRequest);
+        var local = settings.Translator == TranslatorKind.OpenAiCompatible &&
+            Policy.Local(OpenAiCompatiblePresets.ResolveBaseUrl(settings.ApiKeys.OpenAiCompatibleProvider, settings.ApiKeys.OpenAiCompatibleBaseUrl));
+        proxies = new ProxyManager(local ? new() : settings.ProxyList, settings.RotateProxyPerRequest);
         return settings.Translator switch
         {
             TranslatorKind.DeepL => new DeepLTranslator(settings.ApiKeys.DeepLApiKey, settings.ApiKeys.DeepLUseProEndpoint, proxies),

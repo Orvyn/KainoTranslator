@@ -4,7 +4,8 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:ui="clr-namespace:ScreenTranslator.SettingsUi"
         Title="KainoTranslator"
-        Width="700" Height="700"
+        Width="800" Height="720"
+        MinWidth="600" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         ResizeMode="CanResize"
@@ -17,6 +18,21 @@
          caption area. CaptionHeight covers exactly that strip; the window buttons inside it
          still need WindowChrome.IsHitTestVisibleInChrome="True" individually, since a caption
          region normally swallows clicks as "drag" otherwise. -->
+    <Window.Resources>
+        <Style x:Key="Section" TargetType="GroupBox">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="GroupBox">
+                        <StackPanel>
+                            <TextBlock Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Margin="0,3,0,4"/>
+                            <ContentPresenter/>
+                        </StackPanel>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <shell:WindowChrome.WindowChrome>
         <shell:WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0,1,0,0" CornerRadius="0"/>
     </shell:WindowChrome.WindowChrome>
@@ -65,69 +81,107 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Orientation="Horizontal" Grid.Column="0">
-                <TextBlock Text="🌐" FontSize="22" Margin="0,0,10,0" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
-                <StackPanel>
-                    <TextBlock Text="KainoTranslator" Style="{StaticResource H1}"/>
+                <Border Width="38" Height="38" CornerRadius="10" Margin="0,0,12,0" VerticalAlignment="Center"
+                        Background="{DynamicResource CardBrush}" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1">
+                    <Path Data="M9,1 A8,8 0 1,0 9,17 A8,8 0 1,0 9,1 M1,9 L17,9 M9,1 C11.8,4 11.8,14 9,17 M9,1 C6.2,4 6.2,14 9,17"
+                          Width="19" Height="19" Stretch="Uniform"
+                          Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.5"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="KainoTranslator" Style="{StaticResource H1}"/>
+                        <Border x:Name="RunningStatusPill" CornerRadius="10" Padding="8,2" Margin="10,0,0,0"
+                                VerticalAlignment="Center" Background="{DynamicResource CardBrush}"
+                                BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="RunningStatusDot" Width="7" Height="7" Fill="{DynamicResource SubTextBrush}"
+                                         VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock x:Name="RunningStatusText" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                     <TextBlock x:Name="SubtitleText" Style="{StaticResource Hint}" Margin="0"/>
                 </StackPanel>
             </StackPanel>
 
             <StackPanel Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center">
-                <Button x:Name="SelectRegionButton" Style="{StaticResource IconSquareButton}" Margin="0,0,8,0"
+                <Button x:Name="SelectRegionButton" Width="Auto" MinWidth="40" FontSize="13" Style="{StaticResource IconSquareButton}" Margin="0,0,8,0"
                         Click="OnSelectRegionClick">
-                    <TextBlock Text="⛶"/>
-                </Button>
-                <Button x:Name="ToggleButton" Style="{StaticResource IconSquareButton}"
+                    <StackPanel Orientation="Horizontal" Margin="10,0"><Path Data="M2,6 L2,2 L6,2 M12,2 L16,2 L16,6 M16,12 L16,16 L12,16 M6,16 L2,16 L2,12"
+                          Width="16" Height="16" Stretch="Uniform"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                <TextBlock x:Name="AreaLabel" Margin="7,0,0,0" VerticalAlignment="Center"/></StackPanel></Button>
+                <Button x:Name="ToggleButton" Width="Auto" MinWidth="40" FontSize="13" Style="{StaticResource IconSquareButton}"
                         Click="OnToggleClick">
-                    <TextBlock x:Name="ToggleButtonIcon" Text="▶"/>
-                </Button>
+                    <StackPanel Orientation="Horizontal" Margin="10,0"><Path x:Name="ToggleButtonIcon" Data="M4,2 L14,8 L4,14 Z"
+                          Width="14" Height="14" Stretch="Uniform"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                <TextBlock x:Name="RunLabel" Margin="7,0,0,0" VerticalAlignment="Center"/></StackPanel></Button>
             </StackPanel>
         </Grid>
 
         <!-- Footer -->
-        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <TextBlock x:Name="StatusText" Foreground="Gray" VerticalAlignment="Center" Margin="0,0,12,0"/>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
             <Button x:Name="CloseButton" Width="100" Height="32" Style="{StaticResource SecondaryButton}" Click="OnCloseClick" Margin="0,0,8,0"/>
             <Button x:Name="SaveButton" Width="120" Height="32" Style="{StaticResource PrimaryButton}" Click="OnSaveClick"/>
-        </StackPanel>
-
-        <TabControl BorderThickness="0" Background="Transparent">
+            </StackPanel>
+            <TextBlock x:Name="StatusText" Foreground="{DynamicResource SubTextBrush}" TextWrapping="Wrap" MaxHeight="64" VerticalAlignment="Center" Margin="0,0,12,0"/>
+        </DockPanel>
+        <TabControl x:Name="Navigation" BorderThickness="0" Background="Transparent">
 
             <!-- ===================== ПЕРЕВОД (OCR + переводчик объединены) ===================== -->
-            <TabItem x:Name="TranslationTab" Tag="🔤">
+            <TabItem x:Name="TranslationTab">
+                <TabItem.Tag><Geometry>M1.5,2.5 L11.5,2.5 L11.5,9.5 L5.5,9.5 L2.5,12 L2.5,9.5 L1.5,9.5 Z M12,6.5 L16.5,6.5 L16.5,13.5 L15.5,13.5 L15.5,16 L12.5,13.5 L7,13.5 L7,11.5</Geometry></TabItem.Tag>
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="4,12,4,4">
 
                     <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock x:Name="OcrEngineHeaderText" Style="{StaticResource H2}"/>
-                            <ComboBox x:Name="OcrEngineCombo" Margin="0,0,0,4" SelectionChanged="OnOcrEngineChanged"/>
-                            <TextBlock x:Name="OcrEngineHint" Style="{StaticResource Hint}"/>
-                            <TextBlock x:Name="WindowsOcrLinkBlock" Foreground="{DynamicResource TextBrush}">
-                                <Hyperlink x:Name="WindowsOcrLink" NavigateUri="ms-settings:regionlanguage" RequestNavigate="LinkOpener_OnRequestNavigate"/>
-                            </TextBlock>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock x:Name="SourceLanguageHeaderText" Style="{StaticResource H2}"/>
-                            <ComboBox x:Name="SourceLanguageCombo"/>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock x:Name="TargetLanguageHeaderText" Style="{StaticResource H2}"/>
-                            <ComboBox x:Name="TargetLanguageCombo"/>
-                        </StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock x:Name="SourceLanguageHeaderText" Style="{StaticResource H2}"/>
+                                <ComboBox x:Name="SourceLanguageCombo"/>
+                            </StackPanel>
+                            <Button x:Name="SwapLanguagesButton" Grid.Column="1"
+                                    Style="{StaticResource SecondaryButton}"
+                                    Width="36" Height="34" Padding="0" Margin="10,0,10,0" VerticalAlignment="Bottom"
+                                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                    Click="OnSwapLanguagesClick">
+                                <Path Data="M2,5 L14,5 M11,2 L14,5 L11,8 M14,11 L2,11 M5,8 L2,11 L5,14"
+                                      Stroke="{DynamicResource TextBrush}" StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      Width="16" Height="16" Stretch="Uniform"/>
+                            </Button>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock x:Name="TargetLanguageHeaderText" Style="{StaticResource H2}"/>
+                                <ComboBox x:Name="TargetLanguageCombo"/>
+                            </StackPanel>
+                        </Grid>
                     </Border>
 
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock x:Name="TranslatorHeaderText" Style="{StaticResource H2}"/>
-                            <ComboBox x:Name="TranslatorCombo" Margin="0,0,0,4" SelectionChanged="OnTranslatorChanged"/>
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ComboBox x:Name="TranslatorCombo" Grid.Column="0" Margin="0,0,8,0" SelectionChanged="OnTranslatorChanged"/>
+                                <Button x:Name="TestTranslatorButton" Grid.Column="1" Style="{StaticResource SecondaryButton}"
+                                        Padding="12,0" Click="OnTestTranslatorClick"/>
+                            </Grid>
+                            <TextBlock x:Name="TestTranslatorResultText" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,2,0,4" FontSize="12"/>
                             <TextBlock x:Name="TranslatorHint" Style="{StaticResource Hint}"/>
+<TextBlock x:Name="CloudNotice" Style="{StaticResource Hint}"/>
                         </StackPanel>
                     </Border>
 
@@ -150,6 +204,7 @@
                     <!-- Google -->
                     <Border x:Name="GoogleCard" Style="{StaticResource Card}">
                         <StackPanel>
+<GroupBox Style="{StaticResource Section}" x:Name="GoogleOptions" Foreground="{DynamicResource TextBrush}" Margin="0,4"><StackPanel Margin="0,10,0,0">
                             <TextBlock x:Name="GoogleHeaderText" Style="{StaticResource H2}"/>
                             <TextBlock x:Name="GoogleHintText" Style="{StaticResource Hint}" Margin="0,0,0,6"/>
                             <TextBlock Margin="0,0,0,6" Foreground="{DynamicResource TextBrush}">
@@ -157,6 +212,7 @@
                             </TextBlock>
                             <TextBlock x:Name="GoogleApiKeyLabel" Style="{StaticResource Label}"/>
                             <ui:SecretTextBox x:Name="GoogleKeyBox"/>
+</StackPanel></GroupBox>
                         </StackPanel>
                     </Border>
 
@@ -228,26 +284,26 @@
                             </Grid>
                             <TextBlock x:Name="OpenAiCompatibleModelHintText" Style="{StaticResource Hint}" Margin="0"/>
 
+<GroupBox Style="{StaticResource Section}" x:Name="AiOptions" Foreground="{DynamicResource TextBrush}" Margin="0,4"><StackPanel Margin="0,10,0,0">
                             <TextBlock x:Name="AiContextLabel" Style="{StaticResource Label}" Margin="0,16,0,0"/>
                             <TextBox x:Name="AiContextBox" Margin="0,0,0,2" MinHeight="56" MaxLength="500"
                                      AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"/>
                             <TextBlock x:Name="AiContextHintText" Style="{StaticResource Hint}" Margin="0,0,0,10"/>
                             <CheckBox x:Name="AiUseGlossaryCheck" Margin="0,0,0,6"/>
                             <CheckBox x:Name="AiUseHistoryCheck"/>
+</StackPanel></GroupBox>
                         </StackPanel>
                     </Border>
 
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock x:Name="PollingHeaderText" Style="{StaticResource H2}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                <TextBlock x:Name="PollingPrefixText" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
-                                <TextBox x:Name="PollingIntervalBox" Width="60" Margin="6,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="SecondsText1" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
-                            </StackPanel>
-                            <CheckBox x:Name="SkipUnchangedCheck">
-                                <TextBlock x:Name="SkipUnchangedText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
-                            </CheckBox>
+                            <TextBlock x:Name="OcrEngineHeaderText" Style="{StaticResource H2}"/>
+                            <ComboBox x:Name="OcrEngineCombo" Margin="0,0,0,4" SelectionChanged="OnOcrEngineChanged"/>
+                            <TextBlock x:Name="OcrEngineHint" Style="{StaticResource Hint}"/>
+                            <TextBlock x:Name="WindowsOcrLinkBlock" Foreground="{DynamicResource TextBrush}">
+                                <Hyperlink x:Name="WindowsOcrLink" NavigateUri="ms-settings:regionlanguage" RequestNavigate="LinkOpener_OnRequestNavigate"/>
+                            </TextBlock>
+<Button x:Name="OcrSetup" Click="OpenOcrSettings" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,2,6,2"/>
                         </StackPanel>
                     </Border>
 
@@ -257,6 +313,22 @@
                             <CheckBox x:Name="AutoStartAfterRegionSelectCheck">
                                 <TextBlock x:Name="AutoStartText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
                             </CheckBox>
+<ComboBox x:Name="CheckSpeed" Margin="0,12,0,4"/><TextBlock x:Name="SpeedHint" Style="{StaticResource Hint}"/>
+<GroupBox Style="{StaticResource Section}" x:Name="TimingOptions" Foreground="{DynamicResource TextBrush}" Margin="0,4"><StackPanel Margin="0,10,0,0">
+                            <TextBlock x:Name="PollingHeaderText" Style="{StaticResource H2}"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <TextBlock x:Name="PollingPrefixText" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                                <TextBox x:Name="PollingIntervalBox" Width="60" Margin="6,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="SecondsText1" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
+                            </StackPanel>
+                            <CheckBox x:Name="SkipUnchangedCheck">
+                                <TextBlock x:Name="SkipUnchangedText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
+                            </CheckBox>
+                            <WrapPanel Margin="0,6">
+                                <Button x:Name="ConnectionButton" Style="{StaticResource SecondaryButton}" Click="CheckConnection" Padding="10,5"/>
+                                <TextBlock x:Name="ConnectionStatus" Margin="8,4" Style="{StaticResource Hint}"/>
+                            </WrapPanel>
+</StackPanel></GroupBox>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -264,7 +336,8 @@
             </TabItem>
 
             <!-- ===================== ГОРЯЧИЕ КЛАВИШИ ===================== -->
-            <TabItem x:Name="HotkeysTab" Tag="⌨">
+            <TabItem x:Name="HotkeysTab">
+                <TabItem.Tag><Geometry>M2,4 L16,4 A1.5,1.5 0 0,1 17.5,5.5 L17.5,12.5 A1.5,1.5 0 0,1 16,14 L2,14 A1.5,1.5 0 0,1 0.5,12.5 L0.5,5.5 A1.5,1.5 0 0,1 2,4 M4,7.5 L5,7.5 M8,7.5 L9,7.5 M12,7.5 L13,7.5 M5,11 L13,11</Geometry></TabItem.Tag>
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="4,12,4,4">
                     <Border Style="{StaticResource Card}">
@@ -272,25 +345,42 @@
                             <TextBlock x:Name="HotkeysHeaderText" Style="{StaticResource H2}"/>
                             <TextBlock x:Name="HotkeysHintText" Style="{StaticResource Hint}"/>
 
-                            <TextBlock x:Name="HotkeySelectRegionLabel" Style="{StaticResource Label}"/>
-                            <TextBox x:Name="SelectRegionHotkeyBox" IsReadOnly="True" Margin="0,0,0,12"
-                                     PreviewKeyDown="OnHotkeyBoxPreviewKeyDown"/>
-
-                            <TextBlock x:Name="HotkeyToggleLabel" Style="{StaticResource Label}"/>
-                            <TextBox x:Name="ToggleHotkeyBox" IsReadOnly="True" Margin="0,0,0,12"
-                                     PreviewKeyDown="OnHotkeyBoxPreviewKeyDown"/>
-
-                            <TextBlock x:Name="HotkeyOnceLabel" Style="{StaticResource Label}" TextWrapping="Wrap"/>
-                            <TextBox x:Name="OneTimeHotkeyBox" IsReadOnly="True" Margin="0,0,0,12"
-                                     PreviewKeyDown="OnHotkeyBoxPreviewKeyDown"/>
-
-                            <TextBlock x:Name="HotkeyRetranslateLabel" Style="{StaticResource Label}" TextWrapping="Wrap"/>
-                            <TextBox x:Name="RetranslateHotkeyBox" IsReadOnly="True" Margin="0,0,0,12"
-                                     PreviewKeyDown="OnHotkeyBoxPreviewKeyDown"/>
-
-                            <TextBlock x:Name="HotkeyOpenSettingsLabel" Style="{StaticResource Label}"/>
-                            <TextBox x:Name="OpenSettingsHotkeyBox" IsReadOnly="True"
-                                     PreviewKeyDown="OnHotkeyBoxPreviewKeyDown"/>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="SelectRegionHotkeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" AutomationProperties.LabeledBy="{Binding ElementName=HotkeySelectRegionLabel}"/>
+ <TextBlock x:Name="HotkeySelectRegionLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="ToggleHotkeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" AutomationProperties.LabeledBy="{Binding ElementName=HotkeyToggleLabel}"/>
+ <TextBlock x:Name="HotkeyToggleLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="OneTimeHotkeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" AutomationProperties.LabeledBy="{Binding ElementName=HotkeyOnceLabel}"/>
+ <TextBlock x:Name="HotkeyOnceLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="RetranslateHotkeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" AutomationProperties.LabeledBy="{Binding ElementName=HotkeyRetranslateLabel}"/>
+ <TextBlock x:Name="HotkeyRetranslateLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="OpenSettingsHotkeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" AutomationProperties.LabeledBy="{Binding ElementName=HotkeyOpenSettingsLabel}"/>
+ <TextBlock x:Name="HotkeyOpenSettingsLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="HistoryHotkeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" AutomationProperties.LabeledBy="{Binding ElementName=HistoryLabel}"/>
+ <TextBlock x:Name="HistoryLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<Separator Margin="0,10"/>
+<TextBlock x:Name="KeyHelp" Style="{StaticResource Hint}"/>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="OriginalKeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center"  AutomationProperties.LabeledBy="{Binding ElementName=OriginalKeyLabel}"/>
+ <TextBlock x:Name="OriginalKeyLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<DockPanel Margin="0,3">
+ <TextBox x:Name="DismissKeyBox" DockPanel.Dock="Right" Width="154" IsReadOnly="True" TextAlignment="Center"  AutomationProperties.LabeledBy="{Binding ElementName=DismissLabel}"/>
+ <TextBlock x:Name="DismissLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,10,0"/>
+</DockPanel>
+<TextBlock x:Name="KeyWarning" Style="{StaticResource Hint}"/>
+<Button x:Name="ResetKeys" Click="ResetKeysClick" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,10,6,2"/>
                         </StackPanel>
                     </Border>
 
@@ -299,7 +389,7 @@
                             <TextBlock x:Name="HoverSectionHeaderText" Style="{StaticResource H2}"/>
                             <TextBlock x:Name="HoverSectionHintText" Style="{StaticResource Hint}"/>
 
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <WrapPanel Orientation="Horizontal" Margin="0,0,0,8">
                                 <RadioButton x:Name="HoverModeOffRadio" GroupName="HoverMode"
                                              Margin="0,3,20,3" VerticalAlignment="Center"
                                              Checked="OnHoverModeChanged"/>
@@ -309,7 +399,7 @@
                                 <RadioButton x:Name="HoverModeConfirmRadio" GroupName="HoverMode"
                                              Margin="0,3,0,3" VerticalAlignment="Center"
                                              Checked="OnHoverModeChanged"/>
-                            </StackPanel>
+                            </WrapPanel>
 
                             <TextBox x:Name="HoverTriggerKeyBox" IsReadOnly="True"
                                      PreviewKeyDown="OnHoverTriggerKeyBoxPreviewKeyDown"
@@ -321,9 +411,37 @@
             </TabItem>
 
             <!-- ===================== ОФОРМЛЕНИЕ ===================== -->
-            <TabItem x:Name="AppearanceTab" Tag="🎨">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Margin="4,12,4,4">
+            <TabItem x:Name="AppearanceTab">
+                <TabItem.Tag><Geometry>M3,4 L15,4 M3,9 L15,9 M3,14 L15,14 M6,2.5 L6,5.5 M12,7.5 L12,10.5 M8,12.5 L8,15.5</Geometry></TabItem.Tag>
+                <DockPanel>
+                    <Border DockPanel.Dock="Top" Margin="4,0,4,6" Padding="12,14" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="0,0,0,1">
+                    <ToggleButton x:Name="PreviewToggle"
+                                  HorizontalAlignment="Left" Cursor="Hand" Focusable="True"
+                                  Checked="PreviewToggled" Unchecked="PreviewToggled">
+                        <ToggleButton.Template>
+                            <ControlTemplate TargetType="ToggleButton">
+                                <StackPanel Orientation="Horizontal" Background="Transparent">
+                                    <Border x:Name="Track" Background="{DynamicResource SubTextBrush}"
+                                            Width="38" Height="22" CornerRadius="11">
+                                        <Ellipse x:Name="ThumbDot" Width="16" Height="16" Margin="3"
+                                                 HorizontalAlignment="Left" Fill="{DynamicResource CardBrush}"/>
+                                    </Border>
+                                    <ContentPresenter VerticalAlignment="Center" Margin="10,0,0,0"
+                                                      TextElement.Foreground="{DynamicResource TextBrush}"/>
+                                </StackPanel>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsChecked" Value="True">
+                                        <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                                        <Setter TargetName="ThumbDot" Property="HorizontalAlignment" Value="Right"/>
+                                        <Setter TargetName="ThumbDot" Property="Fill" Value="{DynamicResource OnAccentBrush}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </ToggleButton.Template>
+                    </ToggleButton></Border>
+
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,14,4,4">
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock x:Name="DisplayModeHeaderText" Style="{StaticResource H2}"/>
@@ -333,6 +451,11 @@
                         </StackPanel>
                     </Border>
 
+<Border x:Name="LooksCard" Style="{StaticResource Card}"><StackPanel><TextBlock x:Name="LooksTitle" Style="{StaticResource H2}"/><WrapPanel><Button x:Name="LookClassic" Click="UseLook" Tag="0" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,2,6,2"/>
+<Button x:Name="LookCaption" Click="UseLook" Tag="1" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,2,6,2"/>
+<Button x:Name="LookLarge" Click="UseLook" Tag="2" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="0,2,6,2"/>
+</WrapPanel><TextBlock x:Name="LooksHint" Style="{StaticResource Hint}"/>
+</StackPanel></Border>
                     <Border x:Name="PositionCard" Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock x:Name="PositionSizeHeaderText" Style="{StaticResource H2}"/>
@@ -340,15 +463,12 @@
                             <TextBlock x:Name="PositionLabel" Style="{StaticResource Label}"/>
                             <ComboBox x:Name="OverlayPositionCombo" Margin="0,0,0,12"/>
 
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <TextBlock x:Name="FontSizeLabel" VerticalAlignment="Center" Width="140" Foreground="{DynamicResource TextBrush}"/>
-                                <TextBox x:Name="FontSizeBox" Width="60"/>
-                            </StackPanel>
-
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                <TextBlock x:Name="MaxWidthLabel" VerticalAlignment="Center" Width="140" Foreground="{DynamicResource TextBrush}"/>
-                                <TextBox x:Name="MaxWidthBox" Width="60"/>
-                            </StackPanel>
+<TextBlock x:Name="FontSizeLabel" Style="{StaticResource Label}"/>
+<DockPanel Margin="0,0,0,8"><TextBox x:Name="FontSizeBox" DockPanel.Dock="Right" Margin="12,0,0,0" Width="72" TextChanged="OnOverlayPreviewControlChanged"/>
+<Slider x:Name="FontSizeSlider" VerticalAlignment="Center" Minimum="8" Maximum="96" IsSnapToTickEnabled="True" TickFrequency="1" IsMoveToPointEnabled="True" AutomationProperties.LabeledBy="{Binding ElementName=FontSizeLabel}"/></DockPanel>
+<TextBlock x:Name="MaxWidthLabel" Style="{StaticResource Label}"/>
+<DockPanel Margin="0,0,0,8"><TextBox x:Name="MaxWidthBox" DockPanel.Dock="Right" Margin="12,0,0,0" Width="72" />
+<Slider x:Name="MaxWidthSlider" VerticalAlignment="Center" Minimum="150" Maximum="3840" IsSnapToTickEnabled="True" TickFrequency="10" IsMoveToPointEnabled="True" AutomationProperties.LabeledBy="{Binding ElementName=MaxWidthLabel}"/></DockPanel>
                         </StackPanel>
                     </Border>
 
@@ -356,37 +476,45 @@
                         <StackPanel>
                             <TextBlock x:Name="ColorHeaderText" Style="{StaticResource H2}"/>
 
-                            <TextBlock x:Name="TextColorLabel" Style="{StaticResource Label}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <TextBox x:Name="TextColorBox" Width="120" TextChanged="OnTextColorChanged"/>
-                                <Border x:Name="TextColorPreview" Width="26" Height="26" Margin="8,0,0,0" CornerRadius="4"
-                                        BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" Cursor="Hand"
-                                        MouseLeftButtonDown="OnPickTextColorClick"/>
-                            </StackPanel>
-
-                            <TextBlock x:Name="BgColorLabel" Style="{StaticResource Label}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                                <TextBox x:Name="BgColorBox" Width="120" TextChanged="OnBgColorChanged"/>
-                                <Border x:Name="BgColorPreview" Width="26" Height="26" Margin="8,0,0,0" CornerRadius="4"
-                                        BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" Cursor="Hand"
-                                        MouseLeftButtonDown="OnPickBgColorClick"/>
-                            </StackPanel>
-
-                            <TextBlock Style="{StaticResource Label}">
+<StackPanel x:Name="ExactColors"><DockPanel Margin="0,4">
+    <TextBox DockPanel.Dock="Right" x:Name="TextColorBox" Width="102" Margin="8,0,0,0" TextChanged="OnTextColorChanged" AutomationProperties.LabeledBy="{Binding ElementName=TextColorLabel}"/>
+    <Button DockPanel.Dock="Right" x:Name="ChooseTextColor" Click="ChooseColor" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="8,0,0,0"/>
+    <Border DockPanel.Dock="Right" x:Name="TextColorPreview" Width="28" Height="28" CornerRadius="5" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnPickTextColorClick"/>
+    <TextBlock x:Name="TextColorLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0"/>
+</DockPanel>
+<DockPanel Margin="0,4">
+    <TextBox DockPanel.Dock="Right" x:Name="BgColorBox" Width="102" Margin="8,0,0,0" TextChanged="OnBgColorChanged" AutomationProperties.LabeledBy="{Binding ElementName=BgColorLabel}"/>
+    <Button DockPanel.Dock="Right" x:Name="ChooseBackground" Click="ChooseColor" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="8,0,0,0"/>
+    <Border DockPanel.Dock="Right" x:Name="BgColorPreview" Width="28" Height="28" CornerRadius="5" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnPickBgColorClick"/>
+    <TextBlock x:Name="BgColorLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0"/>
+</DockPanel>
+</StackPanel>
+<DockPanel Margin="0,4">
+    <TextBox DockPanel.Dock="Right" x:Name="SpeakerColorBox" Width="102" Margin="8,0,0,0" TextChanged="OnSpeakerColorChanged" AutomationProperties.LabeledBy="{Binding ElementName=SpeakerColorLabel}"/>
+    <Button DockPanel.Dock="Right" x:Name="ChooseSpeaker" Click="ChooseColor" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="8,0,0,0"/>
+    <Border DockPanel.Dock="Right" x:Name="SpeakerColorPreview" Width="28" Height="28" CornerRadius="5" BorderBrush="{DynamicResource BorderBrush2}" BorderThickness="1" Cursor="Hand" MouseLeftButtonDown="OnPickSpeakerColorClick"/>
+    <TextBlock x:Name="SpeakerColorLabel" Style="{StaticResource Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0"/>
+</DockPanel>
+<DockPanel Margin="0,6,0,0">
+<Button DockPanel.Dock="Right" x:Name="ResetSpeaker" Click="ResetSpeakerClick" Style="{StaticResource SecondaryButton}" Padding="10,5" Margin="12,0,0,0"/>
+<TextBlock x:Name="SpeakerHelp" Style="{StaticResource Hint}" Margin="0" VerticalAlignment="Center"/>
+</DockPanel>
+<StackPanel x:Name="OpacityControls" Margin="0,12,0,0"><TextBlock Style="{StaticResource Label}">
                                 <Run x:Name="BgOpacityLabelRun"/><Run x:Name="BgOpacityValueText" Text="20%"/>
                             </TextBlock>
                             <TextBlock x:Name="BgOpacityHintText" Style="{StaticResource Hint}" Margin="0,0,0,4"/>
                             <Slider x:Name="BgOpacitySlider" Minimum="0" Maximum="100" ValueChanged="OnBgOpacityChanged" Margin="0,0,0,4"/>
                         </StackPanel>
+</StackPanel>
                     </Border>
 
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock x:Name="ReadabilityHeaderText" Style="{StaticResource H2}"/>
                             <TextBlock x:Name="ReadabilityHintText" Style="{StaticResource Hint}" Margin="0,0,0,4"/>
-                            <RadioButton x:Name="OutlineNoneRadio" GroupName="OutlineMode"/>
-                            <RadioButton x:Name="OutlineOutlineRadio" GroupName="OutlineMode"/>
-                            <RadioButton x:Name="OutlineShadowRadio" GroupName="OutlineMode"/>
+                            <RadioButton x:Name="OutlineNoneRadio" GroupName="OutlineMode" Checked="OnOverlayPreviewRadioChanged"/>
+                            <RadioButton x:Name="OutlineOutlineRadio" GroupName="OutlineMode" Checked="OnOverlayPreviewRadioChanged"/>
+                            <RadioButton x:Name="OutlineShadowRadio" GroupName="OutlineMode" Checked="OnOverlayPreviewRadioChanged"/>
                         </StackPanel>
                     </Border>
 
@@ -400,7 +528,7 @@
                             <CheckBox x:Name="AutoHideCheck" Checked="OnAutoHideCheckChanged" Unchecked="OnAutoHideCheckChanged">
                                 <TextBlock x:Name="AutoHideText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
                             </CheckBox>
-                            <StackPanel Orientation="Horizontal" Margin="24,6,0,0">
+                            <StackPanel x:Name="HideDelay" Orientation="Horizontal" Margin="24,6,0,0">
                                 <TextBlock x:Name="AutoHidePrefixText" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
                                 <TextBox x:Name="AutoHideSecondsBox" Width="50" Margin="6,0" VerticalAlignment="Center"/>
                                 <TextBlock x:Name="SecondsText2" VerticalAlignment="Center" Foreground="{DynamicResource TextBrush}"/>
@@ -411,12 +539,14 @@
                             </CheckBox>
                         </StackPanel>
                     </Border>
-                </StackPanel>
-                </ScrollViewer>
+                    </StackPanel>
+                    </ScrollViewer>
+                </DockPanel>
             </TabItem>
 
             <!-- ===================== ГЛОССАРИЙ ===================== -->
-            <TabItem x:Name="GlossaryTab" Tag="📖">
+            <TabItem x:Name="GlossaryTab">
+                <TabItem.Tag><Geometry>M2,3.5 C4.5,2.5 7,2.5 9,4 C11,2.5 13.5,2.5 16,3.5 L16,14.5 C13.5,13.5 11,13.5 9,15 C7,13.5 4.5,13.5 2,14.5 Z M9,4 L9,15</Geometry></TabItem.Tag>
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="4,12,4,4">
                     <Border Style="{StaticResource Card}">
@@ -424,59 +554,65 @@
                             <TextBlock x:Name="GlossaryHeaderText" Style="{StaticResource H2}"/>
                             <TextBlock x:Name="GlossaryHintText" Style="{StaticResource Hint}"/>
 
-                            <Grid Margin="0,8,0,10">
+<DockPanel>
+    <Button x:Name="GlossaryProfileSwitchButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Padding="12,6" Click="OnGlossaryProfileSwitchClick"/>
+    <TextBlock x:Name="ProfileInfo" DockPanel.Dock="Left" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+    <TextBox x:Name="GlossaryProfileNameBox" Margin="0,0,8,0" TextChanged="OnGlossaryProfileNameChanged" AutomationProperties.LabeledBy="{Binding ElementName=ProfileInfo}"/>
+</DockPanel>
+<WrapPanel Margin="0,8,0,0">
+    <Button x:Name="AddGlossaryProfileButton" Style="{StaticResource SecondaryButton}" Padding="12,6" Margin="0,0,8,0" Click="OnAddGlossaryProfileClick"/>
+    <Button x:Name="DeleteGlossaryProfileButton" Style="{StaticResource SecondaryButton}" Padding="12,6" Click="OnDeleteGlossaryProfileClick"/>
+</WrapPanel>
+</StackPanel></Border>
+<Border Style="{StaticResource Card}"><StackPanel>
+<DockPanel Margin="0,0,0,8">
+    <Button x:Name="AddGlossaryEntryButton" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Padding="12,6" Margin="8,0,0,0" Click="OnAddGlossaryEntryClick"/>
+    <Grid>
+        <TextBox x:Name="FilterBox" Padding="10,5,36,5" AutomationProperties.LabeledBy="{Binding ElementName=SearchLabel}"/>
+        <TextBlock x:Name="SearchLabel" Foreground="{DynamicResource SubTextBrush}" VerticalAlignment="Center" Margin="12,0,34,0" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+        <Button x:Name="ClearFilter" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource SecondaryButton}" Click="ClearFilterClick" Width="25" Height="24" Padding="0" Margin="0,0,4,0"/>
+    </Grid>
+</DockPanel>
+<DockPanel Margin="0,0,0,10" MinHeight="26">
+    <Button x:Name="UndoEntry" DockPanel.Dock="Right" Click="UndoEntryClick" Visibility="Collapsed" Style="{StaticResource SecondaryButton}" Padding="9,4"/>
+    <TextBlock x:Name="ResultCount" Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+</DockPanel>
+<Grid Margin="0,4,0,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBox x:Name="GlossaryProfileNameBox" Grid.Column="0" Margin="0,0,6,0"
-                                         VerticalAlignment="Center" TextChanged="OnGlossaryProfileNameChanged"/>
-                                <Button x:Name="GlossaryProfileSwitchButton" Grid.Column="1" Content="▾" Style="{StaticResource SecondaryButton}"
-                                        Padding="10,6" Margin="0,0,6,0" Click="OnGlossaryProfileSwitchClick"/>
-                                <Button x:Name="AddGlossaryProfileButton" Grid.Column="2" Style="{StaticResource SecondaryButton}"
-                                        Padding="10,6" Margin="0,0,6,0" Click="OnAddGlossaryProfileClick"/>
-                                <Button x:Name="DeleteGlossaryProfileButton" Grid.Column="3" Style="{StaticResource SecondaryButton}"
-                                        Padding="10,6" Click="OnDeleteGlossaryProfileClick"/>
-                            </Grid>
-
-                            <Grid Margin="0,4,0,4">
-                                <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="28"/>
+                                    <ColumnDefinition Width="*"/><ColumnDefinition Width="32"/>
                                 </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="NotesLabel" Margin="0,0,6,4" Grid.Column="2" Style="{StaticResource Hint}"/>
                                 <TextBlock x:Name="GlossarySourceColumnLabel" Grid.Column="0" Style="{StaticResource Hint}" Margin="0,0,6,4"/>
                                 <TextBlock x:Name="GlossaryTargetColumnLabel" Grid.Column="1" Style="{StaticResource Hint}" Margin="0,0,6,4"/>
                             </Grid>
 
-                            <ItemsControl x:Name="GlossaryItemsControl">
+                            <ItemsControl x:Name="GlossaryItemsControl" HorizontalContentAlignment="Stretch">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Margin="0,0,0,6">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="28"/>
+                                                <ColumnDefinition Width="*"/><ColumnDefinition Width="32"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBox Grid.Column="0" Text="{Binding SourceTerm, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"/>
                                             <TextBox Grid.Column="1" Text="{Binding TargetTerm, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"/>
-                                            <Button Grid.Column="2" Content="✕" Style="{StaticResource SecondaryButton}" Padding="0" Click="OnRemoveGlossaryEntryClick"/>
+                                            <TextBox Grid.Column="2" Text="{Binding Notes, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,6,0"/>
+                                            <Button Grid.Column="3" Content="✕" Style="{StaticResource SecondaryButton}" Padding="0" Width="32" Click="OnRemoveGlossaryEntryClick"/>
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
 
-                            <Button x:Name="AddGlossaryEntryButton" Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left"
-                                    Padding="14,6" Margin="0,4,0,0" Click="OnAddGlossaryEntryClick"/>
 
-                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Separator Margin="0,8,0,12"/><WrapPanel>
                                 <Button x:Name="ExportGlossaryButton" Style="{StaticResource SecondaryButton}"
-                                        Padding="14,6" Margin="0,0,8,0" Click="OnExportGlossaryClick"/>
+                                        Padding="12,6" Margin="0,0,8,4" Click="OnExportGlossaryClick"/>
                                 <Button x:Name="ImportGlossaryButton" Style="{StaticResource SecondaryButton}"
-                                        Padding="14,6" Click="OnImportGlossaryClick"/>
-                            </StackPanel>
+                                        Padding="12,6" Click="OnImportGlossaryClick"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
@@ -484,7 +620,95 @@
             </TabItem>
 
             <!-- ===================== ПРОЧЕЕ ===================== -->
-            <TabItem x:Name="OtherTab" Tag="⚙">
+            <TabItem x:Name="GameTab">
+                <TabItem.Tag><Geometry>M1,5 H17 V15 H1 Z M4,10 H8 M6,8 V12 M12,9 H14</Geometry></TabItem.Tag>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4,12,4,4">
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock x:Name="ProfileCaption" Style="{StaticResource H2}"/>
+                            <DockPanel>
+                                <Button x:Name="NewGame" DockPanel.Dock="Right" Click="CreateGame" Style="{StaticResource SecondaryButton}" Padding="11,5" Margin="6,0,0,0"/>
+                                <Button x:Name="SwitchGame" DockPanel.Dock="Right" Click="OnGlossaryProfileSwitchClick" Style="{StaticResource SecondaryButton}" Padding="11,5" Margin="6,0,0,0"/>
+                                <TextBox x:Name="GameTitle" AutomationProperties.LabeledBy="{Binding ElementName=ProfileCaption}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="GameCaption" Style="{StaticResource H2}" Margin="0,14,0,5"/>
+                            <DockPanel>
+                                <Button x:Name="ChooseGame" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Padding="11,5" Click="ChooseWindow"/>
+                                <TextBlock x:Name="WindowName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" Foreground="{DynamicResource TextBrush}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="GameHint" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+                            <CheckBox x:Name="DetectGame" Margin="0,8,0,0"/>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}"><StackPanel>
+                            <TextBlock x:Name="AreaCaption" Style="{StaticResource H2}"/>
+                            <TextBlock x:Name="ZoneList" Style="{StaticResource Hint}"/>
+                            <WrapPanel>
+                                <Button x:Name="MainZone" Tag="main" Click="PickZone" Padding="12,7" Margin="0,0,8,5" Style="{StaticResource PrimaryButton}"/>
+                                <Button x:Name="CheckArea" Click="InspectArea" Style="{StaticResource SecondaryButton}" Padding="12,7" Margin="0,0,0,5"/>
+                            </WrapPanel>
+                            <TextBlock x:Name="NetworkHint" Style="{StaticResource Hint}" Margin="0,2,0,2"/>
+                            <Image x:Name="Shot" MaxHeight="220" Stretch="Uniform"/>
+                            <TextBlock x:Name="Readout" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}" Margin="0,5" Visibility="Collapsed"/>
+                            <GroupBox Style="{StaticResource Section}" x:Name="InspectDetails" Foreground="{DynamicResource TextBrush}" Visibility="Collapsed">
+                                <TextBox x:Name="InspectResult" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="200" VerticalScrollBarVisibility="Auto"/>
+                            </GroupBox>
+                            <GroupBox Style="{StaticResource Section}" x:Name="ExtraOptions" Foreground="{DynamicResource TextBrush}" Margin="0,10,0,0"><StackPanel Margin="0,8,0,0">
+                                <TextBlock x:Name="ExtraHelp" Style="{StaticResource Hint}"/>
+                                <WrapPanel>
+                                    <Button x:Name="NameZone" Tag="speaker" Click="PickZone" Padding="10,5" Margin="0,2,6,2" Style="{StaticResource SecondaryButton}"/>
+                                    <Button x:Name="ExtraZone" Tag="extra" Click="PickZone" Padding="10,5" Margin="0,2,6,2" Style="{StaticResource SecondaryButton}"/>
+                                    <Button x:Name="ClearZones" Tag="clear" Click="PickZone" Padding="10,5" Margin="0,2" Style="{StaticResource SecondaryButton}"/>
+                                </WrapPanel>
+                                <CheckBox x:Name="NoNames" Margin="0,7,0,0"/>
+                            </StackPanel></GroupBox>
+                        </StackPanel></Border>
+                        <Border Style="{StaticResource Card}">
+                        <GroupBox Style="{StaticResource Section}" x:Name="AdvancedGame" Foreground="{DynamicResource TextBrush}"><StackPanel Margin="0,12,0,0">
+                            <TextBlock x:Name="LocalTitle" Style="{StaticResource H2}"/>
+                            <TextBlock x:Name="ProcessHelp" Style="{StaticResource Hint}"/>
+                            <TextBox x:Name="ProcessBox" AutomationProperties.LabeledBy="{Binding ElementName=ProcessHelp}"/>
+
+                            <TextBlock x:Name="LimitLabel" Style="{StaticResource Label}" Margin="0,9,0,0"/>
+                            <DockPanel>
+                                <TextBox x:Name="LimitBox" DockPanel.Dock="Right" Width="68" Margin="12,0,0,0" TextAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=LimitLabel}"/>
+                                <Slider x:Name="LimitSlider" Minimum="1" Maximum="100" IsSnapToTickEnabled="True" TickFrequency="1" IsMoveToPointEnabled="True" VerticalAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=LimitLabel}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="LimitHelp" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
+                            <TextBlock x:Name="MinFontLabel" Style="{StaticResource Label}" Margin="0,9,0,0"/>
+                            <DockPanel>
+                                <TextBox x:Name="MinFontBox" DockPanel.Dock="Right" Width="68" Margin="12,0,0,0" TextAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=MinFontLabel}"/>
+                                <Slider x:Name="MinFontSlider" Minimum="8" Maximum="36" IsSnapToTickEnabled="True" TickFrequency="1" IsMoveToPointEnabled="True" VerticalAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=MinFontLabel}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="MinFontHelp" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
+                            <Button x:Name="ResetLocal" Click="ResetGameOptions" Tag="local" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}" Margin="0,7,0,12" Padding="10,5"/>
+                            <Separator Margin="0,6,0,12"/>
+                            <TextBlock x:Name="CommonTitle" Style="{StaticResource H2}"/>
+                            <StackPanel x:Name="ManualHoverSize"><TextBlock x:Name="HoverWLabel" Style="{StaticResource Label}" Margin="0,9,0,0"/>
+                            <DockPanel>
+                                <TextBox x:Name="HoverWBox" DockPanel.Dock="Right" Width="68" Margin="12,0,0,0" TextAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=HoverWLabel}"/>
+                                <Slider x:Name="HoverWSlider" Minimum="60" Maximum="8192" IsSnapToTickEnabled="True" TickFrequency="1" IsMoveToPointEnabled="True" VerticalAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=HoverWLabel}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="HoverWHelp" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
+                            <TextBlock x:Name="HoverHLabel" Style="{StaticResource Label}" Margin="0,9,0,0"/>
+                            <DockPanel>
+                                <TextBox x:Name="HoverHBox" DockPanel.Dock="Right" Width="68" Margin="12,0,0,0" TextAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=HoverHLabel}"/>
+                                <Slider x:Name="HoverHSlider" Minimum="40" Maximum="4320" IsSnapToTickEnabled="True" TickFrequency="1" IsMoveToPointEnabled="True" VerticalAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=HoverHLabel}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="HoverHHelp" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
+                            </StackPanel><TextBlock x:Name="RefreshMsLabel" Style="{StaticResource Label}" Margin="0,9,0,0"/>
+                            <DockPanel>
+                                <TextBox x:Name="RefreshMsBox" DockPanel.Dock="Right" Width="68" Margin="12,0,0,0" TextAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=RefreshMsLabel}"/>
+                                <Slider x:Name="RefreshMsSlider" Minimum="300" Maximum="10000" IsSnapToTickEnabled="True" TickFrequency="1" IsMoveToPointEnabled="True" VerticalAlignment="Center" AutomationProperties.LabeledBy="{Binding ElementName=RefreshMsLabel}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="RefreshMsHelp" Style="{StaticResource Hint}" Margin="0,2,0,4"/>
+                            <Button x:Name="ResetCommon" Click="ResetGameOptions" Tag="global" HorizontalAlignment="Left" Style="{StaticResource SecondaryButton}" Margin="0,7,0,0" Padding="10,5"/>
+                        </StackPanel></GroupBox>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="OtherTab">
+                <TabItem.Tag><Geometry>M9,6 A3,3 0 1,0 9,12 A3,3 0 1,0 9,6 M9,1.5 L9,3.5 M9,14.5 L9,16.5 M1.5,9 L3.5,9 M14.5,9 L16.5,9 M3.7,3.7 L5.1,5.1 M12.9,12.9 L14.3,14.3 M14.3,3.7 L12.9,5.1 M5.1,12.9 L3.7,14.3</Geometry></TabItem.Tag>
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="4,12,4,4">
                     <Border Style="{StaticResource Card}">
@@ -501,40 +725,6 @@
 
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock x:Name="TesseractHeaderText" Style="{StaticResource H2}"/>
-                            <TextBlock Margin="0,0,0,6" Foreground="{DynamicResource TextBrush}">
-                                <Run x:Name="TesseractGetFilesRun"/>
-                                <Hyperlink NavigateUri="https://github.com/tesseract-ocr/tessdata_fast" RequestNavigate="LinkOpener_OnRequestNavigate">tessdata_fast on GitHub</Hyperlink>
-                            </TextBlock>
-                            <TextBlock x:Name="TesseractFolderLabel" Style="{StaticResource Label}"/>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBox x:Name="TesseractPathBox" Width="420"/>
-                                <Button Content="..." Width="36" Margin="6,0,0,0" Style="{StaticResource SecondaryButton}" Click="OnBrowseTesseractFolderClick"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock x:Name="EasyOcrHeaderText" Style="{StaticResource H2}"/>
-                            <TextBlock Margin="0,0,0,6" Foreground="{DynamicResource TextBrush}">
-                                <Run x:Name="EasyOcrNeedPythonRun"/>
-                                <Hyperlink NavigateUri="https://www.python.org/downloads/" RequestNavigate="LinkOpener_OnRequestNavigate">python.org/downloads</Hyperlink>
-                                <Run x:Name="EasyOcrThenRunRun"/>
-                            </TextBlock>
-                            <TextBlock x:Name="EasyOcrPathLabel" Style="{StaticResource Label}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                                <TextBox x:Name="EasyOcrPythonBox" Width="420"/>
-                                <Button Content="..." Width="36" Margin="6,0,0,0" Style="{StaticResource SecondaryButton}" Click="OnBrowseEasyOcrPythonClick"/>
-                            </StackPanel>
-                            <CheckBox x:Name="EasyOcrGpuCheck">
-                                <TextBlock x:Name="EasyOcrGpuText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
-                            </CheckBox>
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
                             <TextBlock x:Name="StartupHeaderText" Style="{StaticResource H2}"/>
                             <CheckBox x:Name="RunAtStartupCheck">
                                 <TextBlock x:Name="RunAtStartupText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
@@ -543,14 +733,40 @@
                     </Border>
 
                     <Border Style="{StaticResource Card}">
-                        <StackPanel>
+<GroupBox Style="{StaticResource Section}" x:Name="TesseractOptions" Foreground="{DynamicResource TextBrush}" Margin="0,4"><StackPanel Margin="0,10,0,0">
+                            <TextBlock x:Name="TesseractHeaderText" Style="{StaticResource H2}"/>
+                            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6" Foreground="{DynamicResource TextBrush}">
+                                <Run x:Name="TesseractGetFilesRun"/>
+                                <Hyperlink NavigateUri="https://github.com/tesseract-ocr/tessdata_fast" RequestNavigate="LinkOpener_OnRequestNavigate">tessdata_fast on GitHub</Hyperlink>
+                            </TextBlock>
+                            <TextBlock x:Name="TesseractFolderLabel" Style="{StaticResource Label}"/>
+                            <DockPanel><Button x:Name="TesseractOptionsBrowse" DockPanel.Dock="Right" Padding="10,5" Margin="6,0,0,0" Style="{StaticResource SecondaryButton}" Click="OnBrowseTesseractFolderClick"/><TextBox x:Name="TesseractPathBox"/></DockPanel>
+</StackPanel></GroupBox>
+                    </Border>
+                    <Border Style="{StaticResource Card}">
+<GroupBox Style="{StaticResource Section}" x:Name="EasyOptions" Foreground="{DynamicResource TextBrush}" Margin="0,4"><StackPanel Margin="0,10,0,0">
+                            <TextBlock x:Name="EasyOcrHeaderText" Style="{StaticResource H2}"/>
+                            <TextBlock TextWrapping="Wrap" Margin="0,0,0,6" Foreground="{DynamicResource TextBrush}">
+                                <Run x:Name="EasyOcrNeedPythonRun"/>
+                                <Hyperlink NavigateUri="https://www.python.org/downloads/" RequestNavigate="LinkOpener_OnRequestNavigate">python.org/downloads</Hyperlink>
+                                <Run x:Name="EasyOcrThenRunRun"/>
+                            </TextBlock>
+                            <TextBlock x:Name="EasyOcrPathLabel" Style="{StaticResource Label}"/>
+                            <DockPanel><Button x:Name="EasyOptionsBrowse" DockPanel.Dock="Right" Padding="10,5" Margin="6,0,0,0" Style="{StaticResource SecondaryButton}" Click="OnBrowseEasyOcrPythonClick"/><TextBox x:Name="EasyOcrPythonBox"/></DockPanel>
+                            <CheckBox x:Name="EasyOcrGpuCheck">
+                                <TextBlock x:Name="EasyOcrGpuText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
+                            </CheckBox>
+</StackPanel></GroupBox>
+                    </Border>
+                    <Border Style="{StaticResource Card}">
+<GroupBox Style="{StaticResource Section}" x:Name="NetworkOptions" Foreground="{DynamicResource TextBrush}" Margin="0,4"><StackPanel Margin="0,10,0,0">
                             <TextBlock x:Name="ProxyHeaderText" Style="{StaticResource H2}"/>
                             <TextBlock x:Name="ProxyHintText" Style="{StaticResource Hint}"/>
                             <TextBox x:Name="ProxyListBox" AcceptsReturn="True" TextWrapping="Wrap" Height="140" VerticalScrollBarVisibility="Auto" FontFamily="Consolas"/>
                             <CheckBox x:Name="RotateProxyCheck" Margin="0,8,0,0">
                                 <TextBlock x:Name="RotateProxyText" TextWrapping="Wrap" Foreground="{DynamicResource TextBrush}"/>
                             </CheckBox>
-                        </StackPanel>
+</StackPanel></GroupBox>
                     </Border>
                 </StackPanel>
                 </ScrollViewer>

@@ -4,5 +4,6 @@ namespace ScreenTranslator.SettingsUi;
 public sealed class GlossaryEntryViewModel
 {
     public string SourceTerm { get; set; } = "";
+    public string Notes { get; set; } = "";
     public string TargetTerm { get; set; } = "";
 }

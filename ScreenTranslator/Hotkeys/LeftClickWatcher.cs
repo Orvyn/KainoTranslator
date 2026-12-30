@@ -45,6 +45,7 @@ public sealed class LeftClickWatcher : IDisposable
         using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule!;
         _hookHandle = SetWindowsHookEx(WH_MOUSE_LL, _proc, GetModuleHandle(curModule.ModuleName!), 0);
+        if (_hookHandle == IntPtr.Zero) System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() => System.Windows.MessageBox.Show("KainoTranslator · Input hook unavailable")));
     }
 
     public void Stop()

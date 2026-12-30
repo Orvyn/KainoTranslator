@@ -15,6 +15,46 @@ public sealed class LanguageInfo
     public required string Key { get; init; }          // internal stable id, e.g. "ja"
     public required string DisplayName { get; init; }   // shown in the UI
 
+    public string RussianName => Key switch
+    {
+        "en" => "Английский",
+        "ja" => "Японский",
+        "zh-Hans" => "Китайский (упрощенный)",
+        "zh-Hant" => "Китайский (традиционный)",
+        "ko" => "Корейский",
+        "ru" => "Русский",
+        "fr" => "Французский",
+        "de" => "Немецкий",
+        "es" => "Испанский",
+        "it" => "Итальянский",
+        "pt-BR" => "Португальский (Бразилия)",
+        "pt-PT" => "Португальский (Португалия)",
+        "nl" => "Нидерландский",
+        "pl" => "Польский",
+        "tr" => "Турецкий",
+        "vi" => "Вьетнамский",
+        "th" => "Тайский",
+        "id" => "Индонезийский",
+        "ar" => "Арабский",
+        "hi" => "Хинди",
+        "uk" => "Украинский",
+        "cs" => "Чешский",
+        "sv" => "Шведский",
+        "da" => "Датский",
+        "fi" => "Финский",
+        "nb" => "Норвежский",
+        "el" => "Греческий",
+        "hu" => "Венгерский",
+        "ro" => "Румынский",
+        "bg" => "Болгарский",
+        "sk" => "Словацкий",
+        "sl" => "Словенский",
+        "et" => "Эстонский",
+        "lv" => "Латышский",
+        "lt" => "Литовский",
+        _ => DisplayName
+    };
+
     public string? WindowsOcrTag { get; init; }         // BCP-47 tag for Windows.Media.Ocr / Windows.Globalization.Language
     public string? TesseractCode { get; init; }         // traineddata file name (without .traineddata)
     public string? EasyOcrCode { get; init; }           // easyocr language code

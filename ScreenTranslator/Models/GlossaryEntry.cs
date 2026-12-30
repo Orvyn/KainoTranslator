@@ -5,6 +5,7 @@ namespace ScreenTranslator.Models;
 
 public sealed class GlossaryProfile
 {
+    public GameOptions Game { get; set; } = new();
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "";
     public List<GlossaryEntry> Entries { get; set; } = new();
@@ -19,5 +20,6 @@ public sealed class GlossaryProfile
 public sealed class GlossaryEntry
 {
     public string SourceTerm { get; set; } = "";
+    public string Notes { get; set; } = "";
     public string TargetTerm { get; set; } = "";
 }
